@@ -1,0 +1,6 @@
+{
+  "name": "Stark HoloLab",
+  "description": "Iron Man-style 3D holographic engineering lab with two-hand spatial gestures, real-time part teardown & redesign, AI 3D object generation, and Tamil Gemini Live voice assistant.",
+  "requestFramePermissions": ["camera", "microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
