@@ -152,6 +152,43 @@ import { VoiceCommandReferenceModal } from './components/VoiceCommandReferenceMo
 import { HandDrawStudioPanel, type StudioDrawerTab } from './components/HandDrawStudioPanel';
 import { StudioMenuBar } from './components/StudioMenuBar';
 import { BlenderCompleteStudioPanel } from './components/BlenderCompleteStudioPanel';
+import { BlenderScriptingPanel } from './components/BlenderScriptingPanel';
+import {
+  ObjectQuickEditBar,
+  type ObjectQuickEditTarget,
+} from './components/ObjectQuickEditBar';
+import {
+  BPY_SCRIPT_TEMPLATES,
+  exportSceneToBpyScript,
+  type BpyScriptAnalysisResult,
+} from './utils/bpyScriptEngine';
+import { CanvaTopBar, type CanvaBackgroundOptionId } from './components/CanvaTopBar';
+import { CanvaBottomBar } from './components/CanvaBottomBar';
+import { CanvaRulerGuidesOverlay } from './components/CanvaRulerGuidesOverlay';
+import { CanvaTextLayer } from './components/CanvaTextLayer';
+import { CanvaSidebar } from './components/CanvaSidebar';
+import {
+  DEFAULT_CANVA_IMAGE_GRADE,
+  DEFAULT_CANVA_TEXT_STYLE,
+  buildCanvaCanvasFilterCss,
+  type CanvaAspectPresetId,
+  type CanvaImageGradeState,
+  type CanvaSidebarId,
+  type CanvaTextStyleState,
+} from './utils/canvaStudioCatalog';
+import {
+  MEGA_ECE_CATALOG,
+  MEGA_SOCIAL_CATALOG,
+  blendTwoHexColors,
+  buildAiPcbBoard,
+  computeUniqueSpawnPosition,
+  parseComponentCodeInput,
+  reorderLayerArray,
+  type AiPcbBuildOutput,
+  type LayerReorderAction,
+  type MegaAnimationPreset,
+  type MegaCatalogItem,
+} from './utils/megaStudioCatalogs';
 import {
   BLENDER_MODIFIERS_CATALOG,
   BLENDER_OBJECT_CREATIONS,
@@ -337,6 +374,51 @@ function DesktopHoloLab() {
   }));
   const [activeBlenderTool, setActiveBlenderTool] = useState<BlenderToolId>('select');
   const [blenderCompleteOpen, setBlenderCompleteOpen] = useState<boolean>(false);
+  // Canva-style Editor Shell State
+  const [canvaSection, setCanvaSection] = useState<CanvaSidebarId>('design');
+  const [canvaDrawerOpen, setCanvaDrawerOpen] = useState<boolean>(true);
+  const [canvaAspectPreset, setCanvaAspectPreset] = useState<CanvaAspectPresetId>('full');
+  const [canvaShowRulers, setCanvaShowRulers] = useState<boolean>(false);
+  const [canvaShowGuides, setCanvaShowGuides] = useState<boolean>(false);
+  const [canvaPresentMode, setCanvaPresentMode] = useState<boolean>(false);
+  const [canvaZoomPercent, setCanvaZoomPercent] = useState<number>(100);
+  const [canvaTextStyle, setCanvaTextStyle] = useState<CanvaTextStyleState>(() => ({
+    ...DEFAULT_CANVA_TEXT_STYLE,
+  }));
+  const [canvaTextOverlayVisible, setCanvaTextOverlayVisible] = useState<boolean>(false);
+  const [canvaImageGrade, setCanvaImageGrade] = useState<CanvaImageGradeState>(() => ({
+    ...DEFAULT_CANVA_IMAGE_GRADE,
+  }));
+  const [canvaLockedIds, setCanvaLockedIds] = useState<Set<string>>(() => new Set());
+  const [classicLabOpen, setClassicLabOpen] = useState<boolean>(false);
+  // Right-Click Side Object Edit Bar & Blender Python Scripting Panel State
+  const [quickEditOpen, setQuickEditOpen] = useState<boolean>(false);
+  const [quickEditTarget, setQuickEditTarget] = useState<ObjectQuickEditTarget | null>(null);
+  const [modelQuickScale, setModelQuickScale] = useState<number>(1);
+  const [modelQuickBendDeg, setModelQuickBendDeg] = useState<number>(0);
+  const [modelQuickCorners, setModelQuickCorners] = useState<[
+    { dx: number; dy: number; dz: number; bendDeg: number; chamfer: number; roundness?: number },
+    { dx: number; dy: number; dz: number; bendDeg: number; chamfer: number; roundness?: number },
+    { dx: number; dy: number; dz: number; bendDeg: number; chamfer: number; roundness?: number },
+    { dx: number; dy: number; dz: number; bendDeg: number; chamfer: number; roundness?: number },
+  ]>([
+    { dx: 0, dy: 0, dz: 0, bendDeg: 0, chamfer: 0, roundness: 0 },
+    { dx: 0, dy: 0, dz: 0, bendDeg: 0, chamfer: 0, roundness: 0 },
+    { dx: 0, dy: 0, dz: 0, bendDeg: 0, chamfer: 0, roundness: 0 },
+    { dx: 0, dy: 0, dz: 0, bendDeg: 0, chamfer: 0, roundness: 0 },
+  ]);
+  const [modelQuickRotDeg, setModelQuickRotDeg] = useState<Vec3Tuple>([0, 0, 0]);
+  const [modelQuickPos, setModelQuickPos] = useState<Vec3Tuple>([0, 0, 0]);
+  const [scriptingOpen, setScriptingOpen] = useState<boolean>(false);
+  const [bpyScriptText, setBpyScriptText] = useState<string>(BPY_SCRIPT_TEMPLATES[0].code);
+  useEffect(() => {
+    if (!canvaPresentMode) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setCanvaPresentMode(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [canvaPresentMode]);
   const [blenderWorkspace, setBlenderWorkspace] = useState<BlenderWorkspaceId>('layout');
   const [blenderMode, setBlenderMode] = useState<BlenderInteractionMode>('object');
   const [blenderSelectMode, setBlenderSelectMode] = useState<BlenderEditSelectMode>('vertex');
@@ -380,6 +462,8 @@ function DesktopHoloLab() {
   const [activePsTool, setActivePsTool] = useState<PhotoshopToolId>('move');
   const [handSubMode, setHandSubMode] = useState<HandSubMode>('move');
   const [fourSideRotateEnabled, setFourSideRotateEnabled] = useState<boolean>(false);
+  const [designLocked, setDesignLocked] = useState<boolean>(false);
+  const [penToolActive, setPenToolActive] = useState<boolean>(false);
   const [viewportSize, setViewportSize] = useState<{ w: number; h: number }>(() => ({
     w: typeof window !== 'undefined' ? window.innerWidth : 1440,
     h: typeof window !== 'undefined' ? window.innerHeight : 900,
@@ -1224,6 +1308,11 @@ function DesktopHoloLab() {
   useEffect(() => {
     engineRef.current?.setAutoRotateEnabled(autoRotateEnabled);
   }, [autoRotateEnabled]);
+
+  // Sync Design Lock (stiff freeze vs free rotation/drag/10-finger touch) into Three.js Engine
+  useEffect(() => {
+    engineRef.current?.setDesignLocked(designLocked);
+  }, [designLocked]);
 
   // Sync Active Photoshop / Mouse Tool into Three.js Engine so ALL tools work directly with the mouse
   useEffect(() => {
@@ -5062,6 +5151,7 @@ function DesktopHoloLab() {
     (preset: StudioBackgroundPreset) => {
       const cfg = getStudioBackgroundPreset(preset);
       setStudioBackground(cfg);
+      setCoordGridVisible(false);
       if (preset === 'live_camera') {
         void handleToggleLiveCameraBg(true);
       } else {
@@ -5069,6 +5159,100 @@ function DesktopHoloLab() {
           void handleToggleLiveCameraBg(false);
         }
         showNotice('info', `3D Simulation Background: ${cfg.label}`);
+      }
+    },
+    [handleToggleLiveCameraBg, showNotice]
+  );
+
+  const handleSelectBackgroundOption = useCallback(
+    (option: CanvaBackgroundOptionId) => {
+      const stopCam = () => {
+        if (liveCameraBgRef.current) {
+          void handleToggleLiveCameraBg(false);
+        }
+      };
+      switch (option) {
+        case 'clean_void':
+          stopCam();
+          setCoordGridVisible(false);
+          setStudioBackground({
+            preset: 'stark_lab',
+            label: 'Clean Void',
+            skyTop: '#060c1a',
+            skyBottom: '#0b1224',
+            accentColor: '#38bdf8',
+            sceneKind: 'lab',
+          });
+          showNotice('info', 'Background: Clean Void (no grid).');
+          break;
+        case 'live_camera':
+          setCoordGridVisible(false);
+          setStudioBackground(getStudioBackgroundPreset('live_camera'));
+          void handleToggleLiveCameraBg(true);
+          break;
+        case 'grid_blender':
+          stopCam();
+          setStudioBackground({
+            preset: 'stark_lab',
+            label: 'Blender Grid',
+            skyTop: '#1b1d24',
+            skyBottom: '#232630',
+            accentColor: '#94a3b8',
+            sceneKind: 'lab',
+          });
+          setCoordGridVisible(true);
+          showNotice('info', 'Background: Blender Grid enabled.');
+          break;
+        case 'grid_cyber':
+          stopCam();
+          setStudioBackground({
+            preset: 'stark_lab',
+            label: 'Cyber Neon Grid',
+            skyTop: '#031326',
+            skyBottom: '#062040',
+            accentColor: '#22d3ee',
+            sceneKind: 'lab',
+          });
+          setCoordGridVisible(true);
+          showNotice('info', 'Background: Cyber Neon Grid enabled.');
+          break;
+        case 'space_orbit':
+          stopCam();
+          setCoordGridVisible(false);
+          setStudioBackground(getStudioBackgroundPreset('deep_space'));
+          showNotice('info', 'Background: Deep Space Orbit.');
+          break;
+        case 'space_nebula':
+          stopCam();
+          setCoordGridVisible(false);
+          setStudioBackground({
+            preset: 'deep_space',
+            label: 'Nebula Void',
+            skyTop: '#15082e',
+            skyBottom: '#3b0764',
+            accentColor: '#f472b6',
+            sceneKind: 'space',
+          });
+          showNotice('info', 'Background: Nebula Void Space.');
+          break;
+        case 'studio_charcoal':
+          stopCam();
+          setCoordGridVisible(false);
+          setStudioBackground({
+            preset: 'stark_lab',
+            label: 'Studio Charcoal',
+            skyTop: '#14171f',
+            skyBottom: '#1e222e',
+            accentColor: '#a78bfa',
+            sceneKind: 'lab',
+          });
+          showNotice('info', 'Background: Studio Charcoal.');
+          break;
+        default:
+          stopCam();
+          setCoordGridVisible(false);
+          setStudioBackground(getStudioBackgroundPreset(option));
+          showNotice('info', `Background: ${getStudioBackgroundPreset(option).label}.`);
       }
     },
     [handleToggleLiveCameraBg, showNotice]
@@ -5373,6 +5557,275 @@ function DesktopHoloLab() {
       setSelectedDrawnIds(objects.map((o) => o.id));
       ambienceRef.current?.playActionTransition('assembly');
       showNotice('info', `Built 3D Electronics PCB: ${label} (${objects.length} parts).`);
+    },
+    [pushDrawnUndoSnapshot, showNotice]
+  );
+
+  const handleToggleDesignLock = useCallback(
+    (explicit?: boolean) => {
+      setDesignLocked((prev) => {
+        const next = typeof explicit === 'boolean' ? explicit : !prev;
+        showNotice(
+          'info',
+          next
+            ? 'Design locked — elements held stiff in place.'
+            : 'Design unlocked — freely rotate, move & use up to 10 fingers.'
+        );
+        return next;
+      });
+    },
+    [showNotice]
+  );
+
+  const handleTogglePenTool = useCallback(
+    (explicit?: boolean) => {
+      setPenToolActive((prev) => {
+        const next = typeof explicit === 'boolean' ? explicit : !prev;
+        if (next) {
+          setActivePsTool('brush');
+          setActiveDrawTool('line3d');
+          setPointerDrawArmed(true);
+          showNotice('info', 'Pen Tool ON — draw directly over 3D components or Live Camera.');
+        } else {
+          setActivePsTool('move');
+          setPointerDrawArmed(false);
+          showNotice('info', 'Pen Tool OFF.');
+        }
+        return next;
+      });
+    },
+    [showNotice]
+  );
+
+  const handleSpawnMegaItem = useCallback(
+    (item: MegaCatalogItem, dropWorldPos?: Vec3Tuple | null) => {
+      const prevList = drawnObjectsRef.current;
+      const now = Date.now();
+      const pos: Vec3Tuple = dropWorldPos
+        ? [dropWorldPos[0], dropWorldPos[1], dropWorldPos[2]]
+        : computeUniqueSpawnPosition(prevList.length);
+      const created: DrawnObject3D = {
+        id: `mega-${item.id}-${now.toString(36)}`,
+        name: item.name,
+        shape: item.shape,
+        pcbVariant: item.pcbVariant,
+        position: pos,
+        rotation: item.rotation ? [...item.rotation] : [0, 0, 0],
+        scale: [...item.scale],
+        uniformScale: 1,
+        color: item.color,
+        finish: item.finish,
+        materialPreset: 'none',
+        holoShader: 'none',
+        emissiveIntensity: item.finish === 'neon' ? 0.95 : 0.2,
+        wireframe: false,
+        bendAngleDeg: item.bendAngleDeg,
+        cornerDeforms: item.cornerDeforms,
+        surfaceText: item.surfaceText,
+        surfaceTextColor: item.surfaceText ? '#ffffff' : undefined,
+        linePoints:
+          item.shape === 'line3d' || item.shape === 'sCurvePipe'
+            ? [
+                [-0.65, 0, 0],
+                [-0.2, 0.16 + ((item.seed ?? 0) % 5) * 0.04, 0.08],
+                [0.25, -0.1 - ((item.seed ?? 0) % 4) * 0.03, -0.06],
+                [0.65, 0.08, 0],
+              ]
+            : undefined,
+        lineRadius: item.shape === 'line3d' || item.shape === 'sCurvePipe' ? 0.04 : undefined,
+        createdAt: now,
+      };
+      pushDrawnUndoSnapshot(prevList);
+      setDrawnObjects([...prevList, created]);
+      setSelectedDrawnIds([created.id]);
+      // Intentionally do NOT open quickEditOpen on click/drop!
+      ambienceRef.current?.playActionTransition('assembly');
+      showNotice('info', `Added "${item.name}" at unique position. Drag corner/edge dots to crop, right-click dot to shape.`);
+    },
+    [pushDrawnUndoSnapshot, showNotice]
+  );
+
+  const handleReorderDrawnLayer = useCallback(
+    (targetId: string, action: LayerReorderAction) => {
+      const prevList = drawnObjectsRef.current;
+      const reordered = reorderLayerArray(prevList, targetId, action);
+      // Adjust Z positions gently so visual front/back depth matches layer order
+      const zStep = 0.22;
+      const targetIdx = reordered.findIndex((o) => o.id === targetId);
+      const updated = reordered.map((obj, idx) =>
+        idx === targetIdx
+          ? {
+              ...obj,
+              position: [
+                obj.position[0],
+                obj.position[1],
+                Number(
+                  Math.max(
+                    -2.5,
+                    Math.min(
+                      2.5,
+                      action === 'front'
+                        ? Math.max(obj.position[2] + zStep * 2, 0.9)
+                        : action === 'back'
+                          ? Math.min(obj.position[2] - zStep * 2, -0.9)
+                          : action === 'forward'
+                            ? obj.position[2] + zStep
+                            : obj.position[2] - zStep
+                    )
+                  ).toFixed(2)
+                ),
+              ] as Vec3Tuple,
+            }
+          : obj
+      );
+      pushDrawnUndoSnapshot(prevList);
+      setDrawnObjects(updated);
+      showNotice('info', `Layer moved ${action === 'front' ? 'to Front' : action === 'back' ? 'to Back' : action === 'forward' ? 'Forward' : 'Backward'}.`);
+    },
+    [pushDrawnUndoSnapshot, showNotice]
+  );
+
+  const handleApplyMegaColor = useCallback(
+    (hex: string, label: string, hitDrawnId?: string | null, hitPartId?: string | null) => {
+      setDrawColor(hex);
+      setDrawMaterialPreset('none');
+      const targetDrawn =
+        hitDrawnId ?? selectedDrawnIdsRef.current[selectedDrawnIdsRef.current.length - 1] ?? null;
+      if (targetDrawn) {
+        handleUpdateDrawnObject(targetDrawn, { color: hex });
+        showNotice('info', `Applied color ${label} (${hex}).`);
+        return;
+      }
+      const targetPart = hitPartId ?? selectedPartIdRef.current;
+      if (targetPart) {
+        handleUpdatePartOverride(targetPart, { color: hex });
+        showNotice('info', `Painted part with ${label} (${hex}).`);
+        return;
+      }
+      activeModelRef.current.parts.forEach((p) => {
+        handleUpdatePartOverride(p.id, { color: hex });
+      });
+      showNotice('info', `Applied ${label} (${hex}) to active design.`);
+    },
+    [handleUpdateDrawnObject, handleUpdatePartOverride, showNotice]
+  );
+
+  const handleApplyMegaColorMerge = useCallback(
+    (
+      hexA: string,
+      hexB: string,
+      ratio: number,
+      label: string,
+      hitDrawnId?: string | null,
+      hitPartId?: string | null
+    ) => {
+      const merged = blendTwoHexColors(hexA, hexB, ratio);
+      setDrawColor(merged);
+      setDrawMaterialPreset('none');
+      const targetDrawn =
+        hitDrawnId ?? selectedDrawnIdsRef.current[selectedDrawnIdsRef.current.length - 1] ?? null;
+      if (targetDrawn) {
+        handleUpdateDrawnObject(targetDrawn, {
+          color: merged,
+          finish: 'glossy',
+          emissiveIntensity: 0.45,
+        });
+        showNotice('info', `Merged ${label} (${hexA} + ${hexB} → ${merged}).`);
+        return;
+      }
+      const targetPart = hitPartId ?? selectedPartIdRef.current;
+      if (targetPart) {
+        handleUpdatePartOverride(targetPart, {
+          color: merged,
+          emissive: hexB,
+          emissiveIntensity: 0.55,
+        });
+        showNotice('info', `Merged ${label} onto part (${merged}).`);
+        return;
+      }
+      activeModelRef.current.parts.forEach((p, idx) => {
+        const partMix = blendTwoHexColors(hexA, hexB, idx / Math.max(1, activeModelRef.current.parts.length - 1));
+        handleUpdatePartOverride(p.id, { color: partMix });
+      });
+      showNotice('info', `Merged gradient ${label} (${hexA} → ${hexB}) across model.`);
+    },
+    [handleUpdateDrawnObject, handleUpdatePartOverride, showNotice]
+  );
+
+  const handleApplyMegaAnimation = useCallback(
+    (preset: MegaAnimationPreset, hitPartId?: string | null) => {
+      const targetParts = hitPartId
+        ? activeModelRef.current.parts.filter((p) => p.id === hitPartId)
+        : selectedPartIdRef.current
+          ? activeModelRef.current.parts.filter((p) => p.id === selectedPartIdRef.current)
+          : activeModelRef.current.parts.slice(0, Math.min(4, activeModelRef.current.parts.length));
+      setCustomAnimations((prev) => {
+        const next = { ...prev };
+        targetParts.forEach((p) => {
+          next[p.id] = {
+            partId: p.id,
+            type: preset.animType,
+            speed: preset.speed,
+            amplitude: preset.amplitude,
+            active: true,
+            label: preset.name,
+          };
+        });
+        return next;
+      });
+      if (designLocked) setDesignLocked(false);
+      setAnimationsPlaying(true);
+      showNotice('info', `Playing "${preset.name}" (${preset.speed.toFixed(1)}x ${preset.loopMode}).`);
+    },
+    [designLocked, showNotice]
+  );
+
+  const handleRunMegaCodeBuild = useCallback(
+    (rawCode: string) => {
+      const parsed = parseComponentCodeInput(rawCode);
+      if (parsed.objects.length > 0) {
+        const prevList = drawnObjectsRef.current;
+        pushDrawnUndoSnapshot(prevList);
+        setDrawnObjects([...prevList, ...parsed.objects]);
+        setSelectedDrawnIds(parsed.objects.map((o) => o.id));
+      }
+      if (parsed.colorsMerged) {
+        handleApplyMegaColorMerge(parsed.colorsMerged[0], parsed.colorsMerged[1], 0.5, 'Code Merge');
+      }
+      if (parsed.animType) {
+        const firstPart = activeModelRef.current.parts[0];
+        if (firstPart) {
+          setCustomAnimations((prev) => ({
+            ...prev,
+            [firstPart.id]: {
+              partId: firstPart.id,
+              type: parsed.animType!,
+              speed: 1.2,
+              amplitude: 0.35,
+              active: true,
+              label: 'Code Anim',
+            },
+          }));
+          setAnimationsPlaying(true);
+        }
+      }
+      ambienceRef.current?.playActionTransition('assembly');
+      showNotice(
+        'info',
+        parsed.logs[0] ?? `Executed code builder (${parsed.objects.length} objects created).`
+      );
+    },
+    [handleApplyMegaColorMerge, pushDrawnUndoSnapshot, showNotice]
+  );
+
+  const handleBuildAiPcb = useCallback(
+    (built: AiPcbBuildOutput) => {
+      const prevList = drawnObjectsRef.current;
+      pushDrawnUndoSnapshot(prevList);
+      setDrawnObjects([...prevList, ...built.objects]);
+      setSelectedDrawnIds(built.objects.map((o) => o.id));
+      ambienceRef.current?.playActionTransition('assembly');
+      showNotice('info', `AI PCB Built: ${built.title} (${built.objects.length} parts).`);
     },
     [pushDrawnUndoSnapshot, showNotice]
   );
@@ -5707,7 +6160,7 @@ function DesktopHoloLab() {
         t.id === activeProjectTabId
           ? {
               ...t,
-              title: `${t.title.split('·')[0].trim()} · ${activeModelRef.current.name.slice(0, 14)}`,
+              title: `${t.title.split('·')[0].trim()} · ${activeModelRef.current.name.slice(0, 28)}`,
               activeModel: activeModelRef.current,
               partOverrides: partOverridesRef.current,
               drawnObjects: drawnObjectsRef.current,
@@ -5794,7 +6247,7 @@ function DesktopHoloLab() {
     () =>
       projectTabs.map((t) => ({
         id: t.id,
-        title: t.id === activeProjectTabId ? `${t.title.split('·')[0].trim()} · ${activeModel.name.slice(0, 14)}` : t.title,
+        title: t.id === activeProjectTabId ? `${t.title.split('·')[0].trim()} · ${activeModel.name.slice(0, 28)}` : t.title,
         objectCount:
           t.id === activeProjectTabId
             ? activeModel.parts.length + drawnObjects.length
@@ -6260,6 +6713,73 @@ function DesktopHoloLab() {
   // Execute Universal Tamil/English Voice & AI Hub Commands reliably!
   const executeUniversalRoute = useCallback(
     (trimmed: string): string | null => {
+      const lower = trimmed.toLowerCase();
+      if (/(unlock|அன்லாக்|free rotate|unfreeze)/.test(lower)) {
+        handleToggleDesignLock(false);
+        return 'Design unlocked — freely rotate, drag, and use up to 10 fingers.';
+      }
+      if (/(^|\s)(lock|லாக்|freeze|stiff)(\s|$)/.test(lower)) {
+        handleToggleDesignLock(true);
+        return 'Design locked — elements are held stiff in place.';
+      }
+      if (/(pen tool|draw on top|draw on component|பென் டூல்|வரையணும்)/.test(lower)) {
+        handleTogglePenTool(true);
+        return 'Pen Tool enabled — draw directly on top of any 3D component or Live Camera.';
+      }
+      if (/(live camera|real camera|கேமரா பேக்ரவுண்ட்)/.test(lower)) {
+        if (!liveCameraBgRef.current) void handleToggleLiveCameraBg(true);
+        return 'Switched to Live Camera background with 10-finger touch control.';
+      }
+      if (/(red.*green|green.*red|சிகப்பு.*பச்சை|பச்சை.*சிகப்பு)/.test(lower) && /(merge|mix|blend|கலர்|color|மெர்ஜ்)/.test(lower)) {
+        handleApplyMegaColorMerge('#ef4444', '#22c55e', 0.5, 'Red + Green Merge');
+        return 'Merged Red + Green gradient onto your selected design.';
+      }
+      if (/(sync.*mcp|all mcp|mcp apps|connect all apps)/.test(lower)) {
+        void handleSyncAllMcpServers();
+        return 'Syncing all connected MCP server apps.';
+      }
+      if (/(build.*pcb|make.*pcb|create.*pcb|esp32.*pcb|raspberry.*pcb|arduino.*pcb|பிசிபி)/.test(lower)) {
+        const built = buildAiPcbBoard(trimmed);
+        handleBuildAiPcb(built);
+        return `AI PCB Board built: ${built.title} (${built.objects.length} parts).`;
+      }
+      if (/(add|spawn|create|சேர்).*(esp32|raspberry|rpi|arduino|breadboard)/.test(lower)) {
+        const matchKey = /raspberry|rpi/.test(lower)
+          ? 'raspberry pi'
+          : /arduino/.test(lower)
+            ? 'arduino'
+            : /breadboard/.test(lower)
+              ? 'breadboard'
+              : 'esp32';
+        const found = MEGA_ECE_CATALOG.find((e) => e.name.toLowerCase().includes(matchKey));
+        if (found) {
+          handleSpawnMegaItem(found);
+          return `Added ${found.name} to the 3D scene.`;
+        }
+      }
+      if (/(add|spawn|create|சேர்).*(youtube|instagram|twitter|tiktok|facebook|whatsapp|linkedin|github|discord|telegram|spotify|snapchat|reddit|social)/.test(lower)) {
+        const hitSocial = MEGA_SOCIAL_CATALOG.find((s) =>
+          lower.includes(s.name.split(' ')[0]!.toLowerCase())
+        ) ?? MEGA_SOCIAL_CATALOG[0];
+        if (hitSocial) {
+          handleSpawnMegaItem(hitSocial);
+          return `Added ${hitSocial.name} icon to the 3D scene.`;
+        }
+      }
+      if (/(bring.*front|move.*front|to front|முன்னாடி)/.test(lower)) {
+        const selId = selectedDrawnIdsRef.current[selectedDrawnIdsRef.current.length - 1];
+        if (selId) {
+          handleReorderDrawnLayer(selId, 'front');
+          return 'Brought selected object to Front.';
+        }
+      }
+      if (/(send.*back|move.*back|to back|பின்னாடி)/.test(lower)) {
+        const selId = selectedDrawnIdsRef.current[selectedDrawnIdsRef.current.length - 1];
+        if (selId) {
+          handleReorderDrawnLayer(selId, 'back');
+          return 'Sent selected object to Back.';
+        }
+      }
       const blenderCmd = parseBlenderVoiceCommand(trimmed);
       if (blenderCmd) {
         return handleBlenderRunVoiceCommand(trimmed);
@@ -6949,10 +7469,26 @@ function DesktopHoloLab() {
         </div>
       )}
 
-      {/* Isolated Full-Bleed Three.js WebGL Viewport Container (supports drag-and-drop shaders) */}
+      {/* Isolated Full-Bleed Three.js WebGL Viewport Container (supports drag-and-drop shaders & live Canva grading) */}
       <div
         ref={canvasMountRef}
         data-testid="webgl-viewport"
+        style={
+          (() => {
+            const filterCss = buildCanvaCanvasFilterCss(canvaImageGrade);
+            const hasOpacity = canvaImageGrade.opacity < 100;
+            const hasFlip = canvaImageGrade.flipX || canvaImageGrade.flipY;
+            if (filterCss === 'none' && !hasOpacity && !hasFlip) return undefined;
+            const scaleX = canvaImageGrade.flipX ? -1 : 1;
+            const scaleY = canvaImageGrade.flipY ? -1 : 1;
+            return {
+              filter: filterCss !== 'none' ? filterCss : undefined,
+              opacity: hasOpacity ? canvaImageGrade.opacity / 100 : undefined,
+              transform: hasFlip ? `scale(${scaleX}, ${scaleY})` : undefined,
+              transformOrigin: 'center center',
+            };
+          })()
+        }
         onDragOver={(e) => {
           e.preventDefault();
           e.dataTransfer.dropEffect = 'copy';
@@ -6961,9 +7497,107 @@ function DesktopHoloLab() {
         onDragLeave={() => {
           if (viewportDragOver) setViewportDragOver(false);
         }}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          const hitDrawnId = engineRef.current?.pickDrawnObjectAtClientPoint(
+            e.clientX,
+            e.clientY
+          );
+          if (hitDrawnId) {
+            const obj = drawnObjects.find((d) => d.id === hitDrawnId);
+            handleSelectDrawnObject(hitDrawnId, false);
+            setQuickEditTarget({
+              kind: 'drawn',
+              id: hitDrawnId,
+              name: obj?.name ?? '3D Object',
+            });
+            setQuickEditOpen(true);
+            return;
+          }
+          const hitPartId = engineRef.current?.pickPartAtClientPoint(
+            e.clientX,
+            e.clientY
+          );
+          if (hitPartId) {
+            const part = activeModel.parts.find((p) => p.id === hitPartId);
+            handleSelectPartWithSound(hitPartId, false);
+            setQuickEditTarget({
+              kind: 'part',
+              id: hitPartId,
+              name: part?.name ?? activeModel.name,
+            });
+            setQuickEditOpen(true);
+            return;
+          }
+          setQuickEditTarget({
+            kind: 'model',
+            id: activeModel.id,
+            name: activeModel.name,
+          });
+          setQuickEditOpen(true);
+        }}
         onDrop={(e) => {
           e.preventDefault();
           setViewportDragOver(false);
+
+          const rawMegaItem = e.dataTransfer.getData('application/x-mega-item');
+          if (rawMegaItem) {
+            try {
+              const parsedItem = JSON.parse(rawMegaItem) as MegaCatalogItem;
+              const worldPt = engineRef.current?.pickSurfaceOrPlaneWorldPoint(
+                e.clientX,
+                e.clientY
+              );
+              handleSpawnMegaItem(parsedItem, worldPt);
+              return;
+            } catch {
+              // ignore malformed payload
+            }
+          }
+
+          const rawMegaColor = e.dataTransfer.getData('application/x-mega-color');
+          if (rawMegaColor) {
+            try {
+              const col = JSON.parse(rawMegaColor) as {
+                hex: string;
+                hexB?: string;
+                isMerge?: boolean;
+                name: string;
+              };
+              const hitDrawnId = engineRef.current?.pickDrawnObjectAtClientPoint(
+                e.clientX,
+                e.clientY
+              );
+              const hitPartId = engineRef.current?.pickPartAtClientPoint(
+                e.clientX,
+                e.clientY
+              );
+              if (col.isMerge && col.hexB) {
+                handleApplyMegaColorMerge(col.hex, col.hexB, 0.5, col.name, hitDrawnId, hitPartId);
+              } else {
+                handleApplyMegaColor(col.hex, col.name, hitDrawnId, hitPartId);
+              }
+              return;
+            } catch {
+              // ignore malformed payload
+            }
+          }
+
+          const rawMegaAnim = e.dataTransfer.getData('application/x-mega-anim');
+          if (rawMegaAnim) {
+            try {
+              const preset = JSON.parse(rawMegaAnim) as MegaAnimationPreset;
+              const hitPartId = engineRef.current?.pickPartAtClientPoint(
+                e.clientX,
+                e.clientY
+              );
+              handleApplyMegaAnimation(preset, hitPartId);
+              return;
+            } catch {
+              // ignore malformed payload
+            }
+          }
+
           const rawPbr =
             e.dataTransfer.getData('application/x-hololab-pbr-texture') ||
             (e.dataTransfer.getData('text/plain').startsWith('pbr:')
@@ -7000,16 +7634,87 @@ function DesktopHoloLab() {
             return;
           }
 
+          // External files dragged in from outside the app (desktop/Finder/Explorer)
+          const droppedFiles = e.dataTransfer.files;
+          if (droppedFiles && droppedFiles.length > 0) {
+            const file = droppedFiles[0];
+            if (file) {
+              const lower = file.name.toLowerCase();
+              if (lower.endsWith('.glb') || lower.endsWith('.gltf') || lower.endsWith('.obj') || lower.endsWith('.stl')) {
+                handleImportLocal3DModelFile(file);
+                return;
+              }
+              if (file.type.startsWith('video/') || lower.endsWith('.mp4') || lower.endsWith('.webm')) {
+                const videoUrl = URL.createObjectURL(file);
+                setCanvaTextStyle((prev) => ({ ...prev, videoUrl, videoOnText: true, effect: 'video' }));
+                setCanvaTextOverlayVisible(true);
+                showNotice('info', `Dropped video "${file.name}" onto Text Layer.`);
+                return;
+              }
+              if (file.type.startsWith('text/') || lower.endsWith('.txt') || lower.endsWith('.json')) {
+                void file.text().then((content) => {
+                  const trimmed = content.trim();
+                  if (!trimmed) return;
+                  if (lower.endsWith('.json')) {
+                    handleRunMegaCodeBuild(trimmed);
+                  } else {
+                    setCanvaTextStyle((prev) => ({ ...prev, text: trimmed.slice(0, 140) }));
+                    setCanvaTextOverlayVisible(true);
+                    showNotice('info', `Dropped text from "${file.name}".`);
+                  }
+                });
+                return;
+              }
+              if (file.type.startsWith('image/')) {
+                const imgUrl = URL.createObjectURL(file);
+                const worldPt = engineRef.current?.pickSurfaceOrPlaneWorldPoint(e.clientX, e.clientY);
+                const spawnPos = worldPt ?? computeUniqueSpawnPosition(drawnObjects.length);
+                const newImgObj: DrawnObject3D = {
+                  id: `ext-img-${Date.now().toString(36)}`,
+                  name: file.name.replace(/\.[^.]+$/, ''),
+                  shape: 'rectFrame',
+                  position: spawnPos,
+                  rotation: [0, 0, 0],
+                  scale: [1.4, 1.0, 0.12],
+                  uniformScale: 1,
+                  color: '#38bdf8',
+                  finish: 'glossy',
+                  createdAt: Date.now(),
+                  surfaceText: file.name.replace(/\.[^.]+$/, '').slice(0, 20),
+                };
+                setDrawnObjects((prev) => [...prev, newImgObj]);
+                setSelectedDrawnIds([newImgObj.id]);
+                showNotice('info', `Dropped image "${file.name}" onto canvas.`);
+                void imgUrl;
+                return;
+              }
+            }
+          }
+
           if (isValidHoloShaderId(rawShader) && rawShader !== 'none') {
             const hitDrawnId = engineRef.current?.pickDrawnObjectAtClientPoint(
               e.clientX,
               e.clientY
             );
             handleApplyHoloShader(rawShader, hitDrawnId ?? undefined);
+            return;
+          }
+
+          // Plain text dragged directly from external browsers, docs, or chat apps
+          const extPlainText = e.dataTransfer.getData('text/plain').trim();
+          if (
+            extPlainText &&
+            !extPlainText.startsWith('pbr:') &&
+            !isValidPbrSurfaceTextureId(extPlainText) &&
+            !isValidHoloShaderId(extPlainText)
+          ) {
+            setCanvaTextStyle((prev) => ({ ...prev, text: extPlainText.slice(0, 140) }));
+            setCanvaTextOverlayVisible(true);
+            showNotice('info', `Dropped external text: "${extPlainText.slice(0, 32)}".`);
           }
         }}
         className={`fixed inset-0 w-full h-full z-10 ${
-          viewportDragOver && (draggingShaderId || draggingPbrTextureId)
+          viewportDragOver
             ? 'ring-2 ring-inset ring-cyan-400/75'
             : ''
         }`}
@@ -7073,11 +7778,446 @@ function DesktopHoloLab() {
         menuCollapsed={menuCollapsed}
       />
 
-      {/* Single Left Menu Box (Stark HoloLab) containing ALL Menu Bar Buttons, Project Tabs (+ New Tab), Studio & Semantic Inspector Buttons, Photoshop Tools, Models, Controls, Inspector, Hand Cam, Gallery & D3 Stats */}
+      {/* Canva-Style Editor Shell: Top Bar · Left Icon Rail & Drawer · Bottom Bar · Rulers/Guides/Text Overlay */}
+      {!canvaPresentMode && (() => {
+        const activeTabIdx = Math.max(
+          0,
+          projectTabSummaries.findIndex((t) => t.id === activeProjectTabId)
+        );
+        const activeTabTitle =
+          projectTabSummaries[activeTabIdx]?.title ?? 'Design X · Studio';
+        const leftOffsetPx = canvaDrawerOpen ? 372 : 68;
+
+        const handleCanvaExportImage = (format: 'png' | 'jpeg' | 'svg' | 'transparent') => {
+          const canvasEl = canvasMountRef.current?.querySelector('canvas');
+          if (!canvasEl) {
+            showNotice('info', '3D viewport canvas unavailable for image export.');
+            return;
+          }
+          try {
+            const safeName = activeTabTitle.replace(/[^a-z0-9-_]+/gi, '_').toLowerCase() || 'design-x';
+            const mime = format === 'jpeg' ? 'image/jpeg' : 'image/png';
+            const w = canvasEl.width || 1280;
+            const h = canvasEl.height || 720;
+            const off = document.createElement('canvas');
+            off.width = w;
+            off.height = h;
+            const ctx = off.getContext('2d');
+            if (!ctx) return;
+            if (format === 'jpeg') {
+              ctx.fillStyle = '#0b0d14';
+              ctx.fillRect(0, 0, w, h);
+            }
+            const activeFilter = buildCanvaCanvasFilterCss(canvaImageGrade);
+            if (activeFilter !== 'none') ctx.filter = activeFilter;
+            if (canvaImageGrade.flipX || canvaImageGrade.flipY) {
+              ctx.translate(canvaImageGrade.flipX ? w : 0, canvaImageGrade.flipY ? h : 0);
+              ctx.scale(canvaImageGrade.flipX ? -1 : 1, canvaImageGrade.flipY ? -1 : 1);
+            }
+            ctx.drawImage(canvasEl, 0, 0, w, h);
+            const dataUrl = off.toDataURL(mime, format === 'jpeg' ? 0.92 : 1);
+            const link = document.createElement('a');
+            if (format === 'svg') {
+              const svgMarkup = `<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}"><image href="${dataUrl}" width="${w}" height="${h}" /></svg>`;
+              const blob = new Blob([svgMarkup], { type: 'image/svg+xml;charset=utf-8' });
+              const url = URL.createObjectURL(blob);
+              link.href = url;
+              link.download = `${safeName}.svg`;
+              link.click();
+              window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+            } else {
+              link.href = dataUrl;
+              link.download = `${safeName}.${format === 'jpeg' ? 'jpg' : 'png'}`;
+              link.click();
+            }
+            showNotice('info', `Exported "${activeTabTitle}" as ${format.toUpperCase()}.`);
+          } catch {
+            showNotice('info', 'Unable to capture WebGL frame in this browser context.');
+          }
+        };
+
+        return (
+          <>
+            <CanvaRulerGuidesOverlay
+              leftOffsetPx={leftOffsetPx}
+              topOffsetPx={52}
+              bottomOffsetPx={40}
+              showRulers={canvaShowRulers}
+              showGuides={canvaShowGuides}
+              aspectPreset={canvaAspectPreset}
+              vignetteStrength={canvaImageGrade.vignette}
+              textOverlay={{
+                text: canvaTextStyle.text,
+                fontFamily: canvaTextStyle.fontFamily,
+                fontSize: canvaTextStyle.fontSize,
+                bold: canvaTextStyle.bold,
+                italic: canvaTextStyle.italic,
+                underline: canvaTextStyle.underline,
+                color: canvaTextStyle.color,
+                align: canvaTextStyle.align,
+                lineSpacing: canvaTextStyle.lineSpacing,
+                letterSpacing: canvaTextStyle.letterSpacing,
+                effect: 'none',
+                transparency: canvaTextStyle.transparency,
+                visible: false,
+              }}
+            />
+
+            <CanvaTextLayer
+              visible={canvaTextOverlayVisible}
+              textStyle={canvaTextStyle}
+            />
+
+            <CanvaTopBar
+              designName={activeTabTitle}
+              onDesignNameChange={(nextName) => {
+                setProjectTabs((prev) =>
+                  prev.map((tab) =>
+                    tab.id === activeProjectTabId ? { ...tab, title: nextName } : tab
+                  )
+                );
+              }}
+              aspectPreset={canvaAspectPreset}
+              onAspectPresetChange={(preset) => {
+                setCanvaAspectPreset(preset);
+                showNotice('info', `Canvas resized to ${preset === 'full' ? 'Full Viewport' : preset.toUpperCase()}.`);
+              }}
+              canUndo={commonUndoStack.length > 0}
+              canRedo={commonRedoStack.length > 0}
+              onUndo={handleUndoCommon}
+              onRedo={handleRedoCommon}
+              showRulers={canvaShowRulers}
+              onToggleRulers={() => setCanvaShowRulers((v) => !v)}
+              showGuides={canvaShowGuides}
+              onToggleGuides={() => setCanvaShowGuides((v) => !v)}
+              onNewBlankPage={handleCreateProjectTab}
+              onImport3DFile={() => local3dImportInputRef.current?.click()}
+              onOpenPositionPanel={() => {
+                setCanvaSection('elements');
+                setCanvaDrawerOpen(true);
+              }}
+              onOpenLayersPanel={() => {
+                setCanvaSection('projects');
+                setCanvaDrawerOpen(true);
+              }}
+              onTogglePresent={() => {
+                setCanvaPresentMode(true);
+                showNotice('info', 'Presentation Mode ON — press Exit Present or Esc.');
+              }}
+              onShare={() => void handleOpenQrDownload()}
+              onExportImage={handleCanvaExportImage}
+              onExportGlb={() => void handleExportDrawnGlb()}
+              onExportJson={handleExportLocalJson}
+              classicLabOpen={classicLabOpen}
+              onToggleClassicLab={() => setClassicLabOpen((v) => !v)}
+              onOpenAiHub={() => {
+                setAiMcpHubTab('chat');
+                setAiMcpHubTabNonce((n) => n + 1);
+                setAiMcpHubOpen(true);
+              }}
+              onOpenBlenderStudio={() => setBlenderCompleteOpen(true)}
+              scriptingOpen={scriptingOpen}
+              onOpenScripting={() => setScriptingOpen((v) => !v)}
+              studioBackground={studioBackground}
+              liveCameraBg={liveCameraBg}
+              coordGridVisible={coordGridVisible}
+              onSelectBackgroundOption={handleSelectBackgroundOption}
+              onSelectBgColor={(hex, label) => {
+                if (liveCameraBgRef.current) void handleToggleLiveCameraBg(false);
+                setCoordGridVisible(false);
+                setStudioBackground((prev) => ({
+                  ...prev,
+                  preset: 'stark_lab',
+                  label,
+                  skyTop: hex,
+                  skyBottom: hex,
+                  sceneKind: 'lab',
+                }));
+                showNotice('info', `Background color set to ${hex}.`);
+              }}
+              designLocked={designLocked}
+              onToggleDesignLock={() => handleToggleDesignLock()}
+              penToolActive={penToolActive}
+              onTogglePenTool={() => handleTogglePenTool()}
+            />
+
+            {penToolActive && (
+              <div
+                data-testid="pen-tool-mini-bar"
+                className="fixed top-[56px] left-1/2 -translate-x-1/2 z-40 h-9 px-2.5 rounded-lg bg-[#0e111a] border border-sky-400/50 shadow-2xl flex items-center gap-2 text-[11px] text-slate-100"
+              >
+                <span className="font-semibold text-sky-300 whitespace-nowrap shrink-0">Pen Draw</span>
+                <div className="w-px h-4 bg-[#252b40]" />
+                {(['#ef4444', '#22c55e', '#38bdf8', '#f59e0b', '#a855f7', '#ffffff'] as const).map((hex) => (
+                  <button
+                    key={hex}
+                    type="button"
+                    aria-label={`Pen color ${hex}`}
+                    onClick={() => {
+                      setDrawColor(hex);
+                      setDrawMaterialPreset('none');
+                    }}
+                    style={{ backgroundColor: hex }}
+                    className={`w-4 h-4 rounded-full border cursor-pointer ${
+                      drawColor.toLowerCase() === hex ? 'border-white scale-110' : 'border-white/30'
+                    }`}
+                  />
+                ))}
+                <div className="w-px h-4 bg-[#252b40]" />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveDrawTool('line3d');
+                    setPointerDrawArmed(true);
+                  }}
+                  className="h-6 px-2 rounded bg-[#1a2034] hover:bg-[#252d47] text-[10.5px] font-medium cursor-pointer"
+                >
+                  Line
+                </button>
+                <button
+                  type="button"
+                  onClick={handleUndoCommon}
+                  className="h-6 px-2 rounded bg-[#1a2034] hover:bg-[#252d47] text-[10.5px] font-medium cursor-pointer"
+                >
+                  Undo
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleTogglePenTool(false)}
+                  className="h-6 px-2.5 rounded bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold text-[10.5px] cursor-pointer"
+                >
+                  Done
+                </button>
+              </div>
+            )}
+
+            <CanvaSidebar
+              activeSection={canvaSection}
+              drawerOpen={canvaDrawerOpen}
+              onSelectSection={(sec) => {
+                if (sec === canvaSection && canvaDrawerOpen) {
+                  setCanvaDrawerOpen(false);
+                } else {
+                  setCanvaSection(sec);
+                  setCanvaDrawerOpen(true);
+                }
+              }}
+              onCollapseDrawer={() => setCanvaDrawerOpen(false)}
+              presets={PRESET_MODELS}
+              activeModelId={activeModel.id}
+              onSelectPreset={handleSelectPreset}
+              onQuickBuildModular={(kind) => handleBuildModularObject(kind)}
+              onNewBlankPage={handleCreateProjectTab}
+              onSpawnShape={(shape) => handleSelectDrawTool(shape, true)}
+              selectedObj={primarySelectedDrawn}
+              drawnObjects={drawnObjects}
+              onSelectDrawn={(id) => handleSelectDrawnObject(id, false)}
+              onUpdateDrawn={(id, patch) => handleUpdateDrawnObject(id, patch)}
+              onDuplicateSelected={handleDuplicateSelectedDrawn}
+              onDeleteSelected={handleDeleteSelectedAny}
+              onMergeSelected={handleMergeDrawn}
+              onRotateSelectedByDeg={handleRotateSelectedByDeg}
+              onScaleSelectedByDelta={handleScaleSelectedByDelta}
+              onCenterSelected={() => {
+                const selId = selectedDrawnIds[selectedDrawnIds.length - 1];
+                if (selId) handleCenterDrawnObject(selId);
+              }}
+              textStyle={canvaTextStyle}
+              textOverlayVisible={canvaTextOverlayVisible}
+              onTextStyleChange={(patch) =>
+                setCanvaTextStyle((prev) => ({ ...prev, ...patch }))
+              }
+              onToggleTextOverlayVisible={() => setCanvaTextOverlayVisible((v) => !v)}
+              onApplyTextToSelected3D={() => {
+                if (!primarySelectedDrawn) {
+                  handleSelectDrawTool('box', true);
+                  showNotice('info', 'Spawned a 3D plaque — select it to stamp text.');
+                  return;
+                }
+                handleUpdateDrawnObject(primarySelectedDrawn.id, {
+                  surfaceText: canvaTextStyle.text,
+                  surfaceTextColor: canvaTextStyle.color,
+                });
+                showNotice('info', `Stamped "${canvaTextStyle.text}" onto ${primarySelectedDrawn.name}.`);
+              }}
+              onImport3DFile={() => local3dImportInputRef.current?.click()}
+              onOpenImageTo3D={() => openDrawerToTab('image3d')}
+              savedModels={savedLocalModels}
+              onLoadSavedModel={handleLoadLocalModel}
+              imageGrade={canvaImageGrade}
+              onImageGradeChange={(patch) =>
+                setCanvaImageGrade((prev) => ({ ...prev, ...patch }))
+              }
+              onResetImageGrade={() => {
+                setCanvaImageGrade({ ...DEFAULT_CANVA_IMAGE_GRADE });
+                showNotice('info', 'Reset image adjustments to default.');
+              }}
+              onActivateCrop={() => handleSelectPhotoshopTool('crop')}
+              onToggleSoloCanvas={() => setSoloDrawCanvas((prev) => !prev)}
+              soloCanvas={soloDrawCanvas}
+              isRecordingVideo={isRecordingVideo}
+              recordingSeconds={recordingSeconds}
+              onToggleRecordVideo={handleToggleRecordVideo}
+              animationsPlaying={animationsPlaying}
+              onToggleAnimationsPlaying={handleToggleAnimationsPlaying}
+              onRunAutoAnimate={handleTriggerAutoAssemblyAnimation}
+              onSelectAnimationEffect={(animName) => {
+                if (!animationsPlaying) handleToggleAnimationsPlaying();
+                showNotice('info', `Applied "${animName}" animation preset.`);
+              }}
+              gestureVoiceFeedbackEnabled={gestureVoiceFeedbackEnabled}
+              onToggleGestureVoiceFeedback={handleToggleGestureVoiceFeedback}
+              voiceAutoSpeakEnabled={voiceAutoSpeakEnabled}
+              onToggleVoiceAutoSpeak={() => setVoiceAutoSpeakEnabled((prev) => !prev)}
+              voiceConnected={voiceStatus === 'connected' || voiceStatus === 'connecting'}
+              onToggleVoice={() => void handleToggleVoice()}
+              onReplayVoice={handleReplayVoiceAnswer}
+              lastVoiceReply={lastVoiceReplyText}
+              studioBackground={studioBackground}
+              liveCameraBg={liveCameraBg}
+              onSelectBackgroundPreset={handleSelectBackgroundPreset}
+              onApplyCustomBackgroundPrompt={handleApplyCustomBackgroundPrompt}
+              onToggleLiveCameraBg={() => void handleToggleLiveCameraBg()}
+              drawColor={drawColor}
+              onDrawColorChange={(hex) => {
+                setDrawColor(hex);
+                setDrawMaterialPreset('none');
+              }}
+              lineRadius={lineRadius}
+              onLineRadiusChange={setLineRadius}
+              onActivateDrawTool={() => handleSelectPhotoshopTool('brush')}
+              onActivateHandTool={() => handleSelectPhotoshopTool('hand_pan')}
+              onOpenHandDrawStudio={() => setHandDrawOpen(true)}
+              psDockVisible={psDockVisible}
+              onTogglePsDock={() => setPsDockVisible((v) => !v)}
+              projectTabs={projectTabSummaries}
+              activeProjectTabId={activeProjectTabId}
+              onSelectProjectTab={handleSelectProjectTab}
+              onCloseProjectTab={handleCloseProjectTab}
+              lockedIds={canvaLockedIds}
+              onToggleLockObject={(id) => {
+                setCanvaLockedIds((prev) => {
+                  const next = new Set(prev);
+                  if (next.has(id)) next.delete(id);
+                  else next.add(id);
+                  return next;
+                });
+              }}
+              onOpenBlenderStudio={() => setBlenderCompleteOpen(true)}
+              onOpenScripting={() => setScriptingOpen(true)}
+              onOpenQuickEdit={() => {
+                setQuickEditTarget(
+                  primarySelectedDrawn
+                    ? { kind: 'drawn', id: primarySelectedDrawn.id, name: primarySelectedDrawn.name }
+                    : selectedPart
+                      ? { kind: 'part', id: selectedPart.id, name: selectedPart.name }
+                      : { kind: 'model', id: activeModel.id, name: activeModel.name }
+                );
+                setQuickEditOpen(true);
+              }}
+              onOpenEceLab={() => openDrawerToTab('ece')}
+              onOpenCameraScanner={() => setCameraScannerOpen(true)}
+              onOpenLive3DCreator={() => setLive3DCreatorOpen(true)}
+              onOpenSemanticInspector={() => setSemanticInspectorOpen((v) => !v)}
+              onOpenQrDownload={() => void handleOpenQrDownload()}
+              onToggleGameDrive={() => setGameDriveActive((v) => !v)}
+              gameDriveActive={gameDriveActive}
+              fourSideRotateEnabled={fourSideRotateEnabled}
+              onToggleFourSideRotate={() => {
+                const next = !fourSideRotateEnabled;
+                setFourSideRotateEnabled(next);
+                showNotice(
+                  'info',
+                  next
+                    ? '4-Side Rotate Buttons enabled — click any 3D object to show them.'
+                    : '4-Side Rotate Buttons turned OFF.'
+                );
+              }}
+              onToggleClassicLab={() => setClassicLabOpen((v) => !v)}
+              onRunAiPrompt={(prompt) => void handleRunVoiceCommand(prompt)}
+              onOpenAiMcpHub={() => {
+                setAiMcpHubTab('chat');
+                setAiMcpHubTabNonce((n) => n + 1);
+                setAiMcpHubOpen(true);
+              }}
+              onRunNotice={(msg) => showNotice('info', msg)}
+              onSpawnMegaItem={(item) => handleSpawnMegaItem(item)}
+              onApplyMegaColor={(hex, label) => handleApplyMegaColor(hex, label)}
+              onApplyMegaColorMerge={(a, b, ratio, label) => handleApplyMegaColorMerge(a, b, ratio, label)}
+              onApplyMegaAnimation={(preset) => handleApplyMegaAnimation(preset)}
+              onRunMegaCodeBuild={handleRunMegaCodeBuild}
+              onBuildAiPcb={handleBuildAiPcb}
+              onSyncAllMcpApps={() => void handleSyncAllMcpServers()}
+            />
+
+            <CanvaBottomBar
+              leftOffsetPx={leftOffsetPx}
+              pageIndex={activeTabIdx}
+              pageCount={projectTabSummaries.length}
+              onPrevPage={() => {
+                const prevIdx = Math.max(0, activeTabIdx - 1);
+                const target = projectTabSummaries[prevIdx];
+                if (target) handleSelectProjectTab(target.id);
+              }}
+              onNextPage={() => {
+                const nextIdx = Math.min(projectTabSummaries.length - 1, activeTabIdx + 1);
+                const target = projectTabSummaries[nextIdx];
+                if (target) handleSelectProjectTab(target.id);
+              }}
+              onAddPage={handleCreateProjectTab}
+              zoomPercent={canvaZoomPercent}
+              onZoomChange={(pct) => {
+                const clamped = Math.max(25, Math.min(200, Math.round(pct)));
+                const ratio = clamped / Math.max(25, canvaZoomPercent);
+                setCanvaZoomPercent(clamped);
+                if (Math.abs(ratio - 1) > 0.01) {
+                  engineRef.current?.scaleActiveTargetByFactor(ratio);
+                }
+              }}
+              onResetZoom={() => {
+                setCanvaZoomPercent(100);
+                engineRef.current?.resetActiveModelTransform();
+              }}
+              showRulers={canvaShowRulers}
+              onToggleRulers={() => setCanvaShowRulers((v) => !v)}
+              showGuides={canvaShowGuides}
+              onToggleGuides={() => setCanvaShowGuides((v) => !v)}
+              coordGridVisible={coordGridVisible}
+              onToggleCoordGrid={() => {
+                const next = !coordGridVisibleRef.current;
+                setCoordGridVisible(next);
+                showNotice(
+                  'info',
+                  next
+                    ? '3D Coordinate Grid & dynamic XYZ object markers enabled.'
+                    : '3D Coordinate Grid fading out.'
+                );
+              }}
+              sizeMeasureVisible={sizeMeasureVisible}
+              onToggleSizeMeasure={() => setSizeMeasureVisible((v) => !v)}
+            />
+          </>
+        );
+      })()}
+
+      {/* Minimal Exit Present Control when in Fullscreen Presentation Mode */}
+      {canvaPresentMode && (
+        <button
+          type="button"
+          data-testid="canva-exit-present"
+          onClick={() => setCanvaPresentMode(false)}
+          className="fixed top-4 right-4 z-50 h-8 px-3 rounded-lg bg-[#0e111a] border border-[#2c334d] text-[12px] font-medium text-slate-100 hover:bg-[#1a1f30] cursor-pointer"
+        >
+          Exit Present
+        </button>
+      )}
+
+      {/* Classic Stark HoloLab Inspector (toggled from Canva Top Bar "3D Lab" or Apps Drawer) */}
+      {classicLabOpen && (
       <LabErrorBoundary
         variant="panel"
         scopeLabel="Left Lab Menu"
-        containerClassName="fixed left-3 top-3 z-30 w-[min(368px,calc(100vw-1.5rem))] rounded-xl bg-slate-950/95 border border-rose-500/50 p-3 text-slate-100 shadow-lg space-y-2"
+        containerClassName="fixed left-3 top-[60px] z-30 w-[min(368px,calc(100vw-1.5rem))] rounded-xl bg-slate-950/95 border border-rose-500/50 p-3 text-slate-100 shadow-lg space-y-2"
       >
         <LeftMenuBox
           collapsed={menuCollapsed}
@@ -7322,6 +8462,7 @@ function DesktopHoloLab() {
           onToggleVoiceAutoSpeak={() => setVoiceAutoSpeakEnabled((prev) => !prev)}
         />
       </LabErrorBoundary>
+      )}
 
       {/* Hidden Local 3D Model (.GLB/.GLTF/.OBJ/.STL) File Input */}
       <input
@@ -7503,17 +8644,17 @@ function DesktopHoloLab() {
         />
       </LabErrorBoundary>
 
-      {/* Interactive 4-Corner Crop & Individual Corner Bend Overlay (with Three-Dot Menu & Direct W/H/D Edits) */}
+      {/* Interactive 8-Dot Edge & Corner Crop Overlay (Left-drag to crop · Right-click ANY dot to edit ONLY that corner shape!) */}
       <ObjectCropBendOverlay
         selectedObj={primarySelectedDrawn}
         bounds={selectedScreenBounds}
         measurementUnit={measurementUnit}
         disabled={
+          designLocked ||
           cameraScannerOpen ||
           live3DCreatorOpen ||
           qrModalOpen ||
-          aiMcpHubOpen ||
-          activePsTool !== 'crop'
+          aiMcpHubOpen
         }
         onUpdateObject={handleUpdateDrawnObject}
         onSaveObjectToLibrary={(obj) => handleSaveSelectedObjectToLibrary(obj)}
@@ -7696,6 +8837,486 @@ function DesktopHoloLab() {
           onCopyText={(text, noticeLabel) => {
             void navigator.clipboard?.writeText(text);
             showNotice('info', noticeLabel);
+          }}
+          onOpenScripting={() => setScriptingOpen(true)}
+        />
+      </LabErrorBoundary>
+
+      {/* Right-Click Side Object Edit Bar (Transform, Rotate, Size, Color, BG Color, 4-Side Corners, Modifiers, Animate & AI Agent) */}
+      {(() => {
+        const effTarget: ObjectQuickEditTarget | null =
+          quickEditTarget ??
+          (primarySelectedDrawn
+            ? { kind: 'drawn', id: primarySelectedDrawn.id, name: primarySelectedDrawn.name }
+            : selectedPart
+              ? { kind: 'part', id: selectedPart.id, name: selectedPart.name }
+              : { kind: 'model', id: activeModel.id, name: activeModel.name });
+
+        const activeDrawnForBar =
+          effTarget?.kind === 'drawn'
+            ? drawnObjects.find((d) => d.id === effTarget.id) ?? null
+            : null;
+        const activePartForBar =
+          effTarget?.kind === 'part'
+            ? activeModel.parts.find((p) => p.id === effTarget.id) ?? null
+            : null;
+        const activePartOverride =
+          effTarget?.kind === 'part' ? partOverrides[effTarget.id] : undefined;
+
+        const degToRad = (d: number) => (d * Math.PI) / 180;
+        const radToDeg = (r: number) => (r * 180) / Math.PI;
+
+        const curPos: Vec3Tuple = activeDrawnForBar
+          ? activeDrawnForBar.position
+          : activePartOverride?.customOffset ?? modelQuickPos;
+        const curRotDeg: Vec3Tuple = activeDrawnForBar
+          ? [radToDeg(activeDrawnForBar.rotation[0]), radToDeg(activeDrawnForBar.rotation[1]), radToDeg(activeDrawnForBar.rotation[2])]
+          : activePartOverride?.customRotation
+            ? [radToDeg(activePartOverride.customRotation[0]), radToDeg(activePartOverride.customRotation[1]), radToDeg(activePartOverride.customRotation[2])]
+            : modelQuickRotDeg;
+        const curScale = activeDrawnForBar
+          ? activeDrawnForBar.uniformScale ?? 1
+          : activePartOverride?.scaleMultiplier?.[0] ?? modelQuickScale;
+        const curColor = activeDrawnForBar
+          ? activeDrawnForBar.color
+          : activePartOverride?.color ?? activePartForBar?.color ?? '#38bdf8';
+        const curFinish: HandDrawFinishType = activeDrawnForBar
+          ? activeDrawnForBar.finish
+          : 'metallic';
+        const curWire = activeDrawnForBar
+          ? Boolean(activeDrawnForBar.wireframe)
+          : Boolean(activePartOverride?.wireframe);
+        const curBend = activeDrawnForBar
+          ? activeDrawnForBar.bendAngleDeg ?? 0
+          : modelQuickBendDeg;
+        const curCorners = activeDrawnForBar?.cornerDeforms ?? modelQuickCorners;
+
+        const applyQuickColor = (hex: string) => {
+          if (activeDrawnForBar) {
+            handleUpdateDrawnObject(activeDrawnForBar.id, { color: hex });
+          } else if (activePartForBar) {
+            handleUpdatePartOverride(activePartForBar.id, { color: hex });
+          } else {
+            activeModel.parts.forEach((p) => {
+              handleUpdatePartOverride(p.id, { color: hex });
+            });
+          }
+          showNotice('info', `Updated color to ${hex}.`);
+        };
+
+        const applyQuickScale = (nextScale: number) => {
+          const clamped = Math.max(0.2, Math.min(2.6, nextScale));
+          if (activeDrawnForBar) {
+            handleUpdateDrawnObject(activeDrawnForBar.id, { uniformScale: clamped });
+          } else if (activePartForBar) {
+            handleUpdatePartOverride(activePartForBar.id, { scaleMultiplier: [clamped, clamped, clamped] });
+          } else {
+            const ratio = clamped / Math.max(0.2, modelQuickScale);
+            setModelQuickScale(clamped);
+            engineRef.current?.scaleActiveTargetByFactor(ratio);
+          }
+        };
+
+        const applyQuickRot = (nextDeg: Vec3Tuple) => {
+          if (activeDrawnForBar) {
+            handleUpdateDrawnObject(activeDrawnForBar.id, {
+              rotation: [degToRad(nextDeg[0]), degToRad(nextDeg[1]), degToRad(nextDeg[2])],
+            });
+          } else if (activePartForBar) {
+            handleUpdatePartOverride(activePartForBar.id, {
+              customRotation: [degToRad(nextDeg[0]), degToRad(nextDeg[1]), degToRad(nextDeg[2])],
+            });
+          } else {
+            const dy = degToRad(nextDeg[1] - modelQuickRotDeg[1]);
+            const dx = degToRad(nextDeg[0] - modelQuickRotDeg[0]);
+            setModelQuickRotDeg(nextDeg);
+            engineRef.current?.rotateActiveTargetByDelta(dy, dx, true);
+          }
+        };
+
+        const applyQuickAnim = (anim: PartAnimationType | 'explode' | 'assemble') => {
+          if (anim === 'explode') {
+            setExplodeLevel(0.85);
+            showNotice('info', 'Exploded model parts.');
+            return;
+          }
+          if (anim === 'assemble') {
+            handleTriggerAutoAssemblyAnimation();
+            return;
+          }
+          if (anim === 'none') {
+            setCustomAnimations({});
+            showNotice('info', 'Animations cleared.');
+            return;
+          }
+          const targetParts = activePartForBar ? [activePartForBar] : activeModel.parts.slice(0, 1);
+          setCustomAnimations((prev) => {
+            const next = { ...prev };
+            targetParts.forEach((p) => {
+              next[p.id] = { partId: p.id, type: anim, speed: 1.0, amplitude: 0.3, active: true, label: anim };
+            });
+            return next;
+          });
+          setAnimationsPlaying(true);
+          showNotice('info', `Playing "${anim}" animation.`);
+        };
+
+        const runObjectAi = (prompt: string): string => {
+          const lower = prompt.toLowerCase();
+          if (/(unlock|அன்லாக்|unfreeze)/.test(lower)) {
+            handleToggleDesignLock(false);
+            return 'Unlocked design — free rotation & 10-finger touch ON.';
+          }
+          if (/(^|\s)(lock|லாக்|freeze|stiff)(\s|$)/.test(lower)) {
+            handleToggleDesignLock(true);
+            return 'Locked design stiff in place.';
+          }
+          if (/(pen tool|draw on top|பென் டூல்)/.test(lower)) {
+            handleTogglePenTool(true);
+            return 'Pen Tool ON — draw directly on components.';
+          }
+          if (/(live camera|real camera|கேமரா பேக்ரவுண்ட்)/.test(lower)) {
+            if (!liveCameraBgRef.current) void handleToggleLiveCameraBg(true);
+            return 'Live Camera background enabled.';
+          }
+          if (/bg|background|பேக்ரவுண்ட்/.test(lower)) {
+            const hex = /red/.test(lower) ? '#2a0c12' : /green/.test(lower) ? '#072219' : /purple|violet/.test(lower) ? '#1e1b4b' : /light|white/.test(lower) ? '#e2e8f0' : '#0b1938';
+            setStudioBackground((prev) => ({ ...prev, preset: 'stark_lab', label: 'AI Backdrop', skyTop: hex, skyBottom: hex, sceneKind: 'lab' }));
+            return `Changed background to ${hex}.`;
+          }
+          if (/(red.*green|green.*red)/.test(lower)) {
+            handleApplyMegaColorMerge('#ef4444', '#22c55e', 0.5, 'Red + Green Merge', activeDrawnForBar?.id, activePartForBar?.id);
+            return `Merged Red + Green onto ${effTarget?.name ?? 'object'}.`;
+          }
+          if (/pcb|esp32|raspberry|arduino/.test(lower) && /(build|make|create)/.test(lower)) {
+            const built = buildAiPcbBoard(prompt);
+            handleBuildAiPcb(built);
+            return `Built AI PCB: ${built.title} (${built.objects.length} parts).`;
+          }
+          if (/sync.*mcp|mcp/.test(lower)) {
+            void handleSyncAllMcpServers();
+            return 'Syncing all MCP server apps.';
+          }
+          if (/color|paint|கலர்/.test(lower) || /\b(red|blue|green|cyan|gold|yellow|purple|pink|white|black|orange)\b/.test(lower)) {
+            const hex = /red/.test(lower) ? '#ef4444' : /cyan/.test(lower) ? '#22d3ee' : /blue/.test(lower) ? '#3b82f6' : /green/.test(lower) ? '#22c55e' : /gold|yellow/.test(lower) ? '#f59e0b' : /purple|violet/.test(lower) ? '#8b5cf6' : /pink/.test(lower) ? '#ec4899' : /white/.test(lower) ? '#f8fafc' : /orange/.test(lower) ? '#f97316' : '#111827';
+            applyQuickColor(hex);
+            return `Changed ${effTarget?.name ?? 'object'} color to ${hex}.`;
+          }
+          if (/bigger|increase|large|பெருசா/.test(lower)) {
+            applyQuickScale(curScale + 0.2);
+            return `Scaled up to ${Math.round(Math.min(2.6, curScale + 0.2) * 100)}%.`;
+          }
+          if (/smaller|decrease|shrink|சின்னதா/.test(lower)) {
+            applyQuickScale(curScale - 0.2);
+            return `Scaled down to ${Math.round(Math.max(0.2, curScale - 0.2) * 100)}%.`;
+          }
+          if (/rotate|turn|சுத்து/.test(lower)) {
+            const degMatch = lower.match(/(-?\d+)/);
+            const deg = degMatch ? parseInt(degMatch[1], 10) : 45;
+            applyQuickRot([curRotDeg[0], curRotDeg[1] + deg, curRotDeg[2]]);
+            return `Rotated ${deg}° on Y axis.`;
+          }
+          if (/bevel|mirror|array|solidify|subsurf|wireframe/.test(lower)) {
+            const modId = /mirror/.test(lower) ? 'mirror' : /array/.test(lower) ? 'array' : /solid/.test(lower) ? 'solidify' : /subsurf/.test(lower) ? 'subdivision_surface' : /wire/.test(lower) ? 'wireframe' : 'bevel';
+            handleBlenderAddModifier(modId);
+            return `Added ${modId.toUpperCase()} modifier.`;
+          }
+          if (/bend|corner/.test(lower)) {
+            const degMatch = lower.match(/(-?\d+)/);
+            const deg = degMatch ? parseInt(degMatch[1], 10) : 25;
+            if (activeDrawnForBar) handleUpdateDrawnObject(activeDrawnForBar.id, { bendAngleDeg: deg });
+            else setModelQuickBendDeg(deg);
+            return `Bent corners by ${deg}°.`;
+          }
+          if (/anim|spin|pulse|float|orbit|explode/.test(lower)) {
+            const animType = /explode/.test(lower) ? 'explode' : /pulse/.test(lower) ? 'pulseGlow' : /float|bounce/.test(lower) ? 'bounce' : /orbit/.test(lower) ? 'orbit' : 'spinY';
+            applyQuickAnim(animType);
+            return `Started ${animType} animation.`;
+          }
+          if (/reset/.test(lower)) {
+            setModelQuickScale(1);
+            setModelQuickRotDeg([0, 0, 0]);
+            setModelQuickPos([0, 0, 0]);
+            engineRef.current?.resetActiveModelTransform();
+            return 'Reset transform.';
+          }
+          void handleRunVoiceCommand(prompt);
+          return `Forwarded "${prompt}" to Studio AI Agent.`;
+        };
+
+        return (
+          <ObjectQuickEditBar
+            open={quickEditOpen}
+            target={effTarget}
+            onClose={() => setQuickEditOpen(false)}
+            position={curPos}
+            rotationDeg={curRotDeg}
+            uniformScale={curScale}
+            color={curColor}
+            finish={curFinish}
+            wireframe={curWire}
+            bendAngleDeg={curBend}
+            cornerDeforms={curCorners}
+            studioBackground={studioBackground}
+            animationsPlaying={animationsPlaying}
+            drawnObj={activeDrawnForBar}
+            onChangePosition={(nextPos) => {
+              if (activeDrawnForBar) handleUpdateDrawnObject(activeDrawnForBar.id, { position: nextPos });
+              else if (activePartForBar) handleUpdatePartOverride(activePartForBar.id, { customOffset: nextPos });
+              else setModelQuickPos(nextPos);
+            }}
+            onChangeRotationDeg={applyQuickRot}
+            onNudgeRotateDeg={(deg) => applyQuickRot([curRotDeg[0], curRotDeg[1] + deg, curRotDeg[2]])}
+            onChangeUniformScale={applyQuickScale}
+            onDuplicate={() => {
+              if (activeDrawnForBar) handleDuplicateSelectedDrawn();
+              else if (activePartForBar) handleDuplicatePart(activePartForBar.id);
+              else showNotice('info', 'Select a part or object to duplicate.');
+            }}
+            onMirror={() => {
+              if (activePartForBar) handleMirrorPart(activePartForBar.id);
+              else if (activeDrawnForBar) handleUpdateDrawnObject(activeDrawnForBar.id, { rotation: [activeDrawnForBar.rotation[0], activeDrawnForBar.rotation[1] + Math.PI, activeDrawnForBar.rotation[2]] });
+              else applyQuickRot([curRotDeg[0], curRotDeg[1] + 180, curRotDeg[2]]);
+            }}
+            onDelete={() => {
+              if (activeDrawnForBar) {
+                handleDeleteDrawnIds([activeDrawnForBar.id]);
+                setQuickEditOpen(false);
+              } else if (activePartForBar) {
+                handleUpdatePartOverride(activePartForBar.id, { removed: true });
+              } else {
+                showNotice('info', 'Switch to a blank page to clear the active model.');
+              }
+            }}
+            onResetTransform={() => {
+              if (activeDrawnForBar) {
+                handleUpdateDrawnObject(activeDrawnForBar.id, {
+                  position: [0, 0.5, 0],
+                  rotation: [0, 0, 0],
+                  uniformScale: 1,
+                  bendAngleDeg: 0,
+                });
+              } else if (activePartForBar) {
+                handleUpdatePartOverride(activePartForBar.id, {
+                  customOffset: [0, 0, 0],
+                  customRotation: [0, 0, 0],
+                  scaleMultiplier: [1, 1, 1],
+                });
+              } else {
+                setModelQuickScale(1);
+                setModelQuickRotDeg([0, 0, 0]);
+                setModelQuickPos([0, 0, 0]);
+                setModelQuickBendDeg(0);
+                engineRef.current?.resetActiveModelTransform();
+              }
+              showNotice('info', 'Reset transform.');
+            }}
+            onChangeColor={applyQuickColor}
+            onChangeFinish={(fin) => {
+              if (activeDrawnForBar) handleUpdateDrawnObject(activeDrawnForBar.id, { finish: fin });
+              else if (activePartForBar) {
+                handleUpdatePartOverride(activePartForBar.id, {
+                  metalness: fin === 'metallic' ? 0.9 : 0.15,
+                  roughness: fin === 'glossy' ? 0.15 : fin === 'matte' ? 0.85 : 0.35,
+                  emissiveIntensity: fin === 'neon' ? 1.4 : 0,
+                });
+              }
+            }}
+            onToggleWireframe={() => {
+              if (activeDrawnForBar) handleUpdateDrawnObject(activeDrawnForBar.id, { wireframe: !curWire });
+              else if (activePartForBar) handleUpdatePartOverride(activePartForBar.id, { wireframe: !curWire });
+              else activeModel.parts.forEach((p) => handleUpdatePartOverride(p.id, { wireframe: !curWire }));
+            }}
+            onSelectBgColor={(hex, label) => {
+              setStudioBackground((prev) => ({
+                ...prev,
+                preset: 'stark_lab',
+                label,
+                skyTop: hex,
+                skyBottom: hex,
+                sceneKind: 'lab',
+              }));
+              showNotice('info', `Background changed to ${label} (${hex}).`);
+            }}
+            onSelectBgPreset={handleSelectBackgroundPreset}
+            onChangeBendAngle={(deg) => {
+              if (activeDrawnForBar) handleUpdateDrawnObject(activeDrawnForBar.id, { bendAngleDeg: deg });
+              else setModelQuickBendDeg(deg);
+            }}
+            onChangeGlobalRoundness={(roundness) => {
+              const clamped = Math.max(0, Math.min(1, roundness));
+              const nextCorners = curCorners.map((c) => ({
+                ...c,
+                roundness: clamped,
+              })) as typeof modelQuickCorners;
+              if (activeDrawnForBar) {
+                handleUpdateDrawnObject(activeDrawnForBar.id, { cornerDeforms: nextCorners });
+              } else {
+                setModelQuickCorners(nextCorners);
+                const bevelVal = Number((clamped * 0.45).toFixed(3));
+                if (activePartForBar) {
+                  handleUpdatePartOverride(activePartForBar.id, { bevelAmount: bevelVal });
+                } else {
+                  activeModel.parts.forEach((p) => {
+                    handleUpdatePartOverride(p.id, { bevelAmount: bevelVal });
+                  });
+                }
+              }
+            }}
+            onChangeCornerAngle={(cornerIdx, bendDeg, chamfer, roundness) => {
+              const clampedRound = Math.max(0, Math.min(1, roundness));
+              const nextCorners = curCorners.map((c, i) =>
+                i === cornerIdx ? { ...c, bendDeg, chamfer, roundness: clampedRound } : c
+              ) as typeof modelQuickCorners;
+              if (activeDrawnForBar) {
+                handleUpdateDrawnObject(activeDrawnForBar.id, { cornerDeforms: nextCorners });
+              } else {
+                setModelQuickCorners(nextCorners);
+                const maxEdge = Math.max(
+                  ...nextCorners.map((c) => Math.max(c.chamfer * 0.65, (c.roundness ?? 0) * 0.45))
+                );
+                if (activePartForBar) {
+                  handleUpdatePartOverride(activePartForBar.id, { bevelAmount: Number(maxEdge.toFixed(3)) });
+                } else {
+                  activeModel.parts.forEach((p) => {
+                    handleUpdatePartOverride(p.id, { bevelAmount: Number(maxEdge.toFixed(3)) });
+                  });
+                }
+              }
+            }}
+            onOpenCornerCrop={() => handleSelectPhotoshopTool('crop')}
+            onApplyModifier={(modId) => {
+              if (modId === 'wireframe') {
+                if (activeDrawnForBar) handleUpdateDrawnObject(activeDrawnForBar.id, { wireframe: true });
+                else if (activePartForBar) handleUpdatePartOverride(activePartForBar.id, { wireframe: true });
+              } else if (modId === 'bevel' && activePartForBar) {
+                handleUpdatePartOverride(activePartForBar.id, { bevelAmount: 0.25 });
+              }
+              handleBlenderAddModifier(modId);
+            }}
+            onApplyAnimation={applyQuickAnim}
+            onToggleAnimationsPlaying={handleToggleAnimationsPlaying}
+            onRunObjectAiCommand={runObjectAi}
+            onRunComponentCode={(code, label, simAnim, simColor) => {
+              const targetName = effTarget?.name ?? activeModel.name;
+              const lineCount = code.split(/\r?\n/).filter((l) => l.trim().length > 0).length;
+              if (activeDrawnForBar) {
+                handleUpdateDrawnObject(activeDrawnForBar.id, {
+                  color: simColor,
+                  finish: 'neon',
+                  emissiveIntensity: 0.75,
+                  surfaceText: label.slice(0, 18),
+                  surfaceTextColor: '#ffffff',
+                });
+              } else if (activePartForBar) {
+                handleUpdatePartOverride(activePartForBar.id, {
+                  color: simColor,
+                  emissive: simColor,
+                  emissiveIntensity: 0.85,
+                });
+              }
+              applyQuickAnim(simAnim);
+              showNotice('info', `Flashed "${label}" (${lineCount} lines) onto ${targetName}.`);
+              return `Injected ${lineCount} lines (${label}) into ${targetName}. Running ${simAnim} simulation.`;
+            }}
+            onToggleVoice={() => void handleToggleVoice()}
+            voiceConnected={voiceStatus === 'connected' || voiceStatus === 'connecting'}
+            onSendToScripting={() => {
+              const exported = exportSceneToBpyScript(
+                activeDrawnForBar ? [activeDrawnForBar] : drawnObjects,
+                effTarget?.name ?? activeModel.name
+              );
+              setBpyScriptText(exported);
+              setScriptingOpen(true);
+            }}
+            onReorderLayer={(action) => {
+              if (activeDrawnForBar) {
+                handleReorderDrawnLayer(activeDrawnForBar.id, action);
+              } else {
+                const dz =
+                  action === 'front' ? 0.55 : action === 'forward' ? 0.25 : action === 'backward' ? -0.25 : -0.55;
+                const nextZ = Math.max(-3.5, Math.min(3.5, curPos[2] + dz));
+                if (activePartForBar) {
+                  handleUpdatePartOverride(activePartForBar.id, {
+                    customOffset: [curPos[0], curPos[1], nextZ],
+                  });
+                } else {
+                  setModelQuickPos([curPos[0], curPos[1], nextZ]);
+                }
+                showNotice('info', `Moved Z depth ${action === 'front' || action === 'forward' ? 'forward' : 'backward'} (${nextZ.toFixed(2)}m).`);
+              }
+            }}
+            onAlignPosition={(align) => {
+              const nextX = align === 'left' ? -1.45 : align === 'right' ? 1.45 : align === 'center' ? 0 : curPos[0];
+              const nextY = align === 'top' ? 1.35 : align === 'bottom' ? -0.15 : align === 'middle' ? 0.55 : curPos[1];
+              const nextPos: Vec3Tuple = [nextX, nextY, curPos[2]];
+              if (activeDrawnForBar) handleUpdateDrawnObject(activeDrawnForBar.id, { position: nextPos });
+              else if (activePartForBar) handleUpdatePartOverride(activePartForBar.id, { customOffset: nextPos });
+              else setModelQuickPos(nextPos);
+              showNotice('info', `Aligned to ${align}.`);
+            }}
+          />
+        );
+      })()}
+
+      {/* Draggable Blender Python Scripting & Layer Analyzer Panel */}
+      <LabErrorBoundary variant="panel" scopeLabel="Blender Scripting Panel">
+        <BlenderScriptingPanel
+          open={scriptingOpen}
+          onClose={() => setScriptingOpen(false)}
+          scriptText={bpyScriptText}
+          onScriptTextChange={setBpyScriptText}
+          drawnObjects={drawnObjects}
+          activeModelName={activeModel.name}
+          onExecuteAnalyzedScript={(result: BpyScriptAnalysisResult) => {
+            if (result.worldColorHex) {
+              const hex = result.worldColorHex;
+              setStudioBackground((prev) => ({
+                ...prev,
+                preset: 'stark_lab',
+                label: 'Script World',
+                skyTop: hex,
+                skyBottom: hex,
+                sceneKind: 'lab',
+              }));
+            }
+            if (result.objects.length > 0) {
+              pushDrawnUndoSnapshot(drawnObjectsRef.current);
+              const createdObjs = result.objects.map((entry) => entry.object);
+              setDrawnObjects((prev) => [...prev, ...createdObjs]);
+              setSelectedDrawnIds(createdObjs.map((o) => o.id));
+              setBlenderAppliedModifiers((prev) => {
+                const next = { ...prev };
+                result.objects.forEach((entry) => {
+                  if (entry.modifiers.length > 0) {
+                    next[entry.object.id] = entry.modifiers.map((mId, i) => ({
+                      uid: `bpy-mod-${entry.object.id}-${i}`,
+                      modifierId: mId,
+                      name: mId.toUpperCase(),
+                      enabled: true,
+                      strength: 0.5,
+                    }));
+                  }
+                });
+                return next;
+              });
+              setBlenderScriptLog((prev) => [
+                {
+                  id: `bpy-run-${Date.now()}`,
+                  timestamp: new Date().toTimeString().slice(0, 8),
+                  label: `Executed Script (${createdObjs.length} layers)`,
+                  code: result.summary,
+                },
+                ...prev,
+              ].slice(0, 60));
+              showNotice('info', result.summary);
+            } else {
+              showNotice('info', 'Script analyzed — no new 3D object operators found.');
+            }
+          }}
+          onCopyText={(text, noticeLabel) => {
+            void navigator.clipboard?.writeText(text);
+            showNotice('info', `Copied ${noticeLabel}.`);
           }}
         />
       </LabErrorBoundary>

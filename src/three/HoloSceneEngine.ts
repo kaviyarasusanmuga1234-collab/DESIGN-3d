@@ -261,6 +261,8 @@ export class HoloSceneEngine {
   private activeAction: ObjectActionType = 'idle';
   private renderMode: RenderMode = 'realistic';
   private autoRotateEnabled = true;
+  private designLocked = false;
+  private multiTouchPrev: { cx: number; cy: number; spread: number; angle: number; count: number } | null = null;
   private lastProjectedBoundsKey = '';
   private wearMode = false;
   private gravityPhysics = false;
@@ -1812,6 +1814,17 @@ export class HoloSceneEngine {
     }
   }
 
+  public setDesignLocked(locked: boolean): void {
+    this.designLocked = locked;
+    if (locked) {
+      this.unifiedDragState = null;
+      this.handOrbitVelX = 0;
+      this.handOrbitVelY = 0;
+      this.multiTouchPrev = null;
+    }
+    this.controls.enabled = !locked;
+  }
+
   public setElectronicsPinStates(pinStates: Record<string, boolean>): void {
     this.handDrawManager.setElectronicsPinStates(pinStates);
     this.renderer.render(this.scene, this.camera);
@@ -2119,6 +2132,40 @@ export class HoloSceneEngine {
 
   public projectNormalizedToDrawPlane(nx: number, ny: number): Vec3Tuple | null {
     return this.normalizedCameraToWorld(nx, ny);
+  }
+
+  /**
+   * Projects a screen point onto the closest 3D component/object surface (offset slightly outward
+   * along the surface normal so Pen Tool ink sits crisply on top of components), falling back
+   * to the active 3D drawing plane when hovering empty background or live camera feed.
+   */
+  public pickSurfaceOrPlaneWorldPoint(clientX: number, clientY: number): Vec3Tuple | null {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    _rayMouse.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+    _rayMouse.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+    this.raycaster.setFromCamera(_rayMouse, this.camera);
+
+    const targets: THREE.Object3D[] = [
+      ...this.handDrawManager.getInteractableMeshes(),
+      ...this.interactableMeshes,
+    ];
+    if (targets.length > 0) {
+      const hits = this.raycaster.intersectObjects(targets, true);
+      const validHit = hits.find((h) => !h.object.userData?.isEdgeOverlay);
+      if (validHit) {
+        const pt = validHit.point.clone();
+        if (validHit.face?.normal) {
+          const worldNormal = validHit.face.normal
+            .clone()
+            .transformDirection(validHit.object.matrixWorld)
+            .normalize();
+          pt.addScaledVector(worldNormal, 0.032);
+        }
+        return [pt.x, pt.y, pt.z];
+      }
+    }
+    return this.handDrawManager.projectNdcToDrawPlane(_rayMouse.x, _rayMouse.y, this.camera);
   }
 
   public pickDrawnObjectAtNormalized(nx: number, ny: number): string | null {
@@ -2597,10 +2644,63 @@ export class HoloSceneEngine {
     } else if (e.touches.length > 2) {
       this.twoFingerTapCandidate = null;
       this.twoFingerTouchPrev = null;
+      let cx = 0;
+      let cy = 0;
+      const n = Math.min(10, e.touches.length);
+      for (let i = 0; i < n; i += 1) {
+        cx += e.touches[i].clientX;
+        cy += e.touches[i].clientY;
+      }
+      cx /= n;
+      cy /= n;
+      let spread = 0;
+      for (let i = 0; i < n; i += 1) {
+        spread += Math.hypot(e.touches[i].clientX - cx, e.touches[i].clientY - cy);
+      }
+      spread /= n;
+      const angle = Math.atan2(e.touches[1].clientY - e.touches[0].clientY, e.touches[1].clientX - e.touches[0].clientX);
+      this.multiTouchPrev = { cx, cy, spread: Math.max(12, spread), angle, count: n };
     }
   };
 
   private handleTouchMove = (e: TouchEvent): void => {
+    if (this.designLocked) return;
+
+    if (e.touches.length >= 3) {
+      if (e.cancelable) e.preventDefault();
+      const n = Math.min(10, e.touches.length);
+      let cx = 0;
+      let cy = 0;
+      for (let i = 0; i < n; i += 1) {
+        cx += e.touches[i].clientX;
+        cy += e.touches[i].clientY;
+      }
+      cx /= n;
+      cy /= n;
+      let spread = 0;
+      for (let i = 0; i < n; i += 1) {
+        spread += Math.hypot(e.touches[i].clientX - cx, e.touches[i].clientY - cy);
+      }
+      spread /= n;
+      const angle = Math.atan2(e.touches[1].clientY - e.touches[0].clientY, e.touches[1].clientX - e.touches[0].clientX);
+      if (this.multiTouchPrev && this.multiTouchPrev.count === n) {
+        const dx = cx - this.multiTouchPrev.cx;
+        const dy = cy - this.multiTouchPrev.cy;
+        const yawDelta = dx * 0.0085;
+        const pitchDelta = dy * 0.0065;
+        const dAngle = angle - this.multiTouchPrev.angle;
+        if (Math.abs(yawDelta) > 0.0005 || Math.abs(pitchDelta) > 0.0005 || Math.abs(dAngle) > 0.001) {
+          this.applyTwoFingerSwipeRotation(yawDelta + dAngle * 0.65, pitchDelta);
+        }
+        const zoomFactor = spread / Math.max(12, this.multiTouchPrev.spread);
+        if (Math.abs(zoomFactor - 1) > 0.004 && zoomFactor > 0.6 && zoomFactor < 1.5) {
+          this.zoomCameraByFactor(zoomFactor);
+        }
+      }
+      this.multiTouchPrev = { cx, cy, spread: Math.max(12, spread), angle, count: n };
+      return;
+    }
+
     if (e.touches.length === 2) {
       if (e.cancelable) e.preventDefault();
       const nextP0: TouchPoint2D = { x: e.touches[0].clientX, y: e.touches[0].clientY };
@@ -2650,6 +2750,9 @@ export class HoloSceneEngine {
 
     if (e.touches.length < 2) {
       this.twoFingerTouchPrev = null;
+    }
+    if (e.touches.length < 3) {
+      this.multiTouchPrev = null;
     }
 
     if (e.touches.length === 0 && this.twoFingerTapCandidate?.active) {
@@ -2936,19 +3039,16 @@ export class HoloSceneEngine {
     });
 
     if (target.kind === 'draw') {
-      const rect = this.renderer.domElement.getBoundingClientRect();
-      const ndcX = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-      const ndcY = -((e.clientY - rect.top) / rect.height) * 2 + 1;
-      const worldPt = this.handDrawManager.projectNdcToDrawPlane(
-        ndcX,
-        ndcY,
-        this.camera
-      );
+      const worldPt = this.pickSurfaceOrPlaneWorldPoint(e.clientX, e.clientY);
       if (worldPt) {
         this.isPointerDrawing = true;
         this.controls.enabled = false;
         this.beginDrawStrokeAt(worldPt);
       }
+      return;
+    }
+
+    if (this.designLocked) {
       return;
     }
 
@@ -3443,11 +3543,7 @@ export class HoloSceneEngine {
     _rayMouse.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
 
     if (this.isPointerDrawing) {
-      const worldPt = this.handDrawManager.projectNdcToDrawPlane(
-        _rayMouse.x,
-        _rayMouse.y,
-        this.camera
-      );
+      const worldPt = this.pickSurfaceOrPlaneWorldPoint(e.clientX, e.clientY);
       if (worldPt) {
         this.continueDrawStrokeAt(worldPt);
       }
@@ -3659,6 +3755,7 @@ export class HoloSceneEngine {
         );
       } else if (
         this.autoRotateEnabled &&
+        !this.designLocked &&
         !this.unifiedDragState &&
         this.activeAction === 'idle' &&
         this.selectedPartIdSet.size === 0 &&

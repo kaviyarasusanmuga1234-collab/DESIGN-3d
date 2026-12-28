@@ -549,6 +549,7 @@ export interface CornerDeform {
   dz: number;
   bendDeg: number;
   chamfer: number;
+  roundness?: number;
 }
 
 export type CornerDeformTuple = [

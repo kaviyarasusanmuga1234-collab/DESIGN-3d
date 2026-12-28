@@ -104,7 +104,7 @@ export function IronManHudOverlay({
       {statusBanner && (
         <div
           role="status"
-          className={`pointer-events-auto fixed bottom-4 left-1/2 -translate-x-1/2 z-30 max-w-md px-3.5 py-2 rounded-md border text-xs flex items-center gap-2.5 shadow-lg ${
+          className={`pointer-events-auto fixed bottom-14 left-1/2 -translate-x-1/2 z-40 max-w-md px-3.5 py-2 rounded-md border text-xs flex items-center gap-2.5 shadow-lg ${
             statusBanner.kind === 'error'
               ? 'bg-[#2a0c12]/95 border-rose-500/45 text-rose-200'
               : 'bg-[#08172b]/95 border-sky-400/35 text-sky-100'

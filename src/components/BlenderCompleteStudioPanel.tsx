@@ -45,14 +45,21 @@ import {
   type BlenderScriptLogEntry,
   type BlenderWorkspaceId,
 } from '../utils/blenderCompleteCatalog';
+import {
+  AI_ECOSYSTEM_REPOS,
+  BLENDER_14_CATEGORIES,
+  CREW_AI_AGENTS,
+} from '../utils/blenderStudioToolsCatalog';
 import { useDraggablePopup } from './useDraggablePopup';
 
 export type BlenderStudioTab =
   | 'az'
+  | 'categories'
   | 'workspaces'
   | 'object'
   | 'edit'
   | 'modifiers'
+  | 'ecosystem'
   | 'python';
 
 export interface BlenderCompleteStudioPanelProps {
@@ -92,15 +99,18 @@ export interface BlenderCompleteStudioPanelProps {
   onRunCommand: (commandText: string) => string;
   onClearScriptLog: () => void;
   onCopyText: (text: string, noticeLabel: string) => void;
+  onOpenScripting?: () => void;
 }
 
 const STUDIO_TABS: ReadonlyArray<{ id: BlenderStudioTab; label: string }> = [
-  { id: 'az', label: 'A–Z Index' },
+  { id: 'az', label: 'A–Z' },
+  { id: 'categories', label: '14 Tools' },
   { id: 'workspaces', label: 'Workspaces' },
-  { id: 'object', label: 'Object Mode' },
-  { id: 'edit', label: 'Edit Mode' },
+  { id: 'object', label: 'Object' },
+  { id: 'edit', label: 'Edit' },
   { id: 'modifiers', label: 'Modifiers' },
-  { id: 'python', label: 'Python & Docs' },
+  { id: 'ecosystem', label: 'AI Studio' },
+  { id: 'python', label: 'Python' },
 ];
 
 const QUICK_SWATCHES = [
@@ -143,12 +153,14 @@ export const BlenderCompleteStudioPanel: React.FC<BlenderCompleteStudioPanelProp
   onRunCommand,
   onClearScriptLog,
   onCopyText,
+  onOpenScripting,
 }) => {
   const { containerRef, DragHandleBar } = useDraggablePopup<HTMLElement>(
     'blender-complete-studio'
   );
   const [activeTab, setActiveTab] = useState<BlenderStudioTab>('az');
   const [azQuery, setAzQuery] = useState('');
+  const [catQuery, setCatQuery] = useState('');
   const [azLetter, setAzLetter] = useState<string | 'ALL'>('ALL');
   const [completedSteps, setCompletedSteps] = useState<Set<number>>(() => new Set([1]));
   const [cmdInput, setCmdInput] = useState('');
@@ -218,7 +230,7 @@ export const BlenderCompleteStudioPanel: React.FC<BlenderCompleteStudioPanelProp
       ref={containerRef}
       data-testid="blender-complete-studio-panel"
       aria-label="Blender Complete A-Z Studio"
-      className="fixed top-12 right-3 z-40 w-[600px] max-w-[calc(100vw-1.5rem)] h-[78vh] max-h-[760px] flex flex-col rounded-xl bg-[#08101f] border border-white/[0.12] shadow-[0_24px_64px_rgba(0,0,0,0.75)] text-slate-100 pointer-events-auto overflow-hidden"
+      className="fixed top-[60px] right-3 z-40 w-[600px] max-w-[calc(100vw-1.5rem)] h-[78vh] max-h-[760px] flex flex-col rounded-xl bg-[#08101f] border border-white/[0.12] shadow-[0_24px_64px_rgba(0,0,0,0.75)] text-slate-100 pointer-events-auto overflow-hidden"
     >
       <DragHandleBar label="Drag Blender A–Z Studio" />
 
@@ -236,6 +248,16 @@ export const BlenderCompleteStudioPanel: React.FC<BlenderCompleteStudioPanelProp
           </p>
         </div>
         <div className="flex items-center gap-1.5 shrink-0">
+          {onOpenScripting && (
+            <button
+              type="button"
+              data-testid="blender-open-scripting-btn"
+              onClick={onOpenScripting}
+              className="h-7 px-2.5 rounded-md border border-cyan-400/45 bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-100 text-[10.5px] font-medium whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              Scripting
+            </button>
+          )}
           <button
             type="button"
             data-testid="blender-mode-toggle-btn"
@@ -1171,6 +1193,138 @@ export const BlenderCompleteStudioPanel: React.FC<BlenderCompleteStudioPanelProp
                       </div>
                     </div>
                     <ExternalLink className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                  </a>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ===== ALL 14 BLENDER TOOL CATEGORIES ===== */}
+        {activeTab === 'categories' && (
+          <div className="space-y-3">
+            <div className="flex items-center gap-2">
+              <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+              <input
+                type="text"
+                data-testid="blender-14-search"
+                value={catQuery}
+                onChange={(e) => setCatQuery(e.target.value)}
+                placeholder="Search across all 14 Blender tool categories..."
+                className="flex-1 h-8 rounded-md bg-[#0b1326] border border-white/[0.1] px-2.5 text-[11.5px] text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-sky-400"
+              />
+            </div>
+            <div className="space-y-3">
+              {BLENDER_14_CATEGORIES.map((cat) => {
+                const q = catQuery.trim().toLowerCase();
+                const items = q
+                  ? cat.tools.filter(
+                      (t) =>
+                        t.name.toLowerCase().includes(q) ||
+                        t.fn.toLowerCase().includes(q) ||
+                        cat.title.toLowerCase().includes(q)
+                    )
+                  : cat.tools;
+                if (items.length === 0) return null;
+                return (
+                  <div
+                    key={cat.id}
+                    className="rounded-lg border border-white/[0.08] bg-[#0b1326]/70 overflow-hidden"
+                  >
+                    <div className="px-3 py-1.5 bg-[#0e1830] border-b border-white/[0.06] flex items-center justify-between">
+                      <span className="text-[11px] font-semibold text-sky-200">
+                        {cat.number}. {cat.title}
+                      </span>
+                      <span className="text-[10px] font-mono-tabular text-slate-400">
+                        {items.length}
+                      </span>
+                    </div>
+                    <div className="p-2 grid grid-cols-2 gap-1.5">
+                      {items.map((tool) => (
+                        <button
+                          key={tool.id}
+                          type="button"
+                          onClick={() => {
+                            if (tool.action) {
+                              handleAction(
+                                tool.action,
+                                tool.name,
+                                tool.bpy ?? `# ${cat.title}: ${tool.name}`
+                              );
+                            }
+                          }}
+                          className="px-2 py-1.5 rounded bg-slate-950/70 hover:bg-sky-500/15 border border-white/[0.07] text-left cursor-pointer"
+                        >
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="text-[10.5px] font-medium text-slate-100 truncate">
+                              {tool.name}
+                            </span>
+                            {tool.shortcut && (
+                              <span className="text-[9px] font-mono-tabular text-amber-300 shrink-0">
+                                {tool.shortcut}
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[9.5px] text-slate-400 truncate">
+                            {tool.fn}
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* ===== AI BLENDER STUDIO ECOSYSTEM (GitHub Repos + CrewAI 10 Agents) ===== */}
+        {activeTab === 'ecosystem' && (
+          <div className="space-y-4">
+            <div className="p-2.5 rounded-lg bg-amber-500/10 border border-amber-400/30 text-[10.5px] text-amber-100 leading-relaxed">
+              Hardware Profile (Ryzen 3 7320U · 8 GB RAM): Core 3D editing, bpy scripting, and FreeCAD/QGIS run locally on CPU. Large video/3D generators (Open-Sora, CogVideo, Shap-E, TripoSR) are cloud-GPU recommended.
+            </div>
+
+            <div className="space-y-2">
+              <h3 className="text-[11px] font-semibold uppercase tracking-wider text-violet-300">
+                CrewAI Specialized Agents ({CREW_AI_AGENTS.length})
+              </h3>
+              <div className="grid grid-cols-2 gap-1.5">
+                {CREW_AI_AGENTS.map((ag) => (
+                  <div
+                    key={ag.id}
+                    className="p-2 rounded-md bg-[#0b1326] border border-white/[0.08]"
+                  >
+                    <div className="text-[11px] font-semibold text-slate-100">{ag.name}</div>
+                    <div className="text-[9.5px] text-slate-400">{ag.focus}</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <h3 className="text-[11px] font-semibold uppercase tracking-wider text-sky-300">
+                GitHub Repository Adapters ({AI_ECOSYSTEM_REPOS.length})
+              </h3>
+              <div className="divide-y divide-white/[0.06] border border-white/[0.08] rounded-lg overflow-hidden">
+                {AI_ECOSYSTEM_REPOS.map((repo) => (
+                  <a
+                    key={repo.id}
+                    href={repo.repoUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="px-3 py-2 bg-[#091224] hover:bg-white/[0.04] flex items-center justify-between gap-2"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="text-[11px] font-semibold text-slate-100">{repo.name}</span>
+                        <span className="text-[9.5px] text-sky-300">{repo.category}</span>
+                      </div>
+                      <div className="text-[9.5px] text-slate-400 truncate">{repo.role}</div>
+                    </div>
+                    <span className="text-[9px] font-mono-tabular text-slate-300 whitespace-nowrap shrink-0">
+                      {repo.hardwareTier}
+                    </span>
                   </a>
                 ))}
               </div>

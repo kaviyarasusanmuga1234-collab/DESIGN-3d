@@ -35,7 +35,7 @@ import {
   buildImageTo3DMeshGroup,
 } from './imageTo3dMeshBuilder';
 import { bendPointByDegrees } from '../utils/electronicsLabLogic';
-import { buildRealPcbBoardGroup } from './realPcbGeometry';
+import { buildRealEceComponentGroup, buildRealPcbBoardGroup } from './realPcbGeometry';
 import { attachProTopologyOverlay } from './proMeshBuilder';
 
 const _plane = new THREE.Plane();
@@ -1087,6 +1087,16 @@ function buildPrimitiveMeshGroup(spec: {
   textures?: HandDrawTexturePack;
   shaderCollector?: THREE.ShaderMaterial[];
 }): THREE.Group {
+  const realEceGroup = buildRealEceComponentGroup({
+    objectName: spec.objectName,
+    drawnId: spec.drawnId,
+    wireframe: Boolean(spec.wireframe),
+    isSelected: spec.isSelected,
+  });
+  if (realEceGroup) {
+    return realEceGroup;
+  }
+
   if (spec.shape === 'pcbBoard') {
     return buildRealPcbBoardGroup({
       variant: inferPcbVariantFromName(spec.objectName, spec.pcbVariant),
@@ -1914,6 +1924,9 @@ export class HandDrawSceneManager {
   public setCoordinateGridVisible(visible: boolean): void {
     this.coordGridVisible = visible;
     this.coordGridTargetFade = visible ? 1 : 0;
+    if (this.drawPlaneGrid) {
+      this.drawPlaneGrid.visible = visible;
+    }
     if (visible) {
       this.coordGridGroup.visible = true;
       this.spatialMarkersGroup.visible = true;
@@ -2050,6 +2063,7 @@ export class HandDrawSceneManager {
       gridMat.transparent = true;
       gridMat.opacity = 0.34;
     }
+    this.drawPlaneGrid.visible = this.coordGridVisible;
     this.axesGuideGroup.add(this.drawPlaneGrid);
 
     // Subtle crisp perimeter frame for the active 3D drawing canvas

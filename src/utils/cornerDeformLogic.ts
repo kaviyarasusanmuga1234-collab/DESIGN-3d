@@ -28,7 +28,7 @@ export const CORNER_QUADRANT_SIGNS: readonly [
 ];
 
 export function createZeroCornerDeform(): CornerDeform {
-  return { dx: 0, dy: 0, dz: 0, bendDeg: 0, chamfer: 0 };
+  return { dx: 0, dy: 0, dz: 0, bendDeg: 0, chamfer: 0, roundness: 0 };
 }
 
 export function createDefaultCornerDeforms(): CornerDeformTuple {
@@ -64,7 +64,8 @@ export function hasActiveCornerDeforms(
       Math.abs(c.dy) > 0.002 ||
       Math.abs(c.dz) > 0.002 ||
       Math.abs(c.bendDeg) > 0.4 ||
-      Math.abs(c.chamfer) > 0.002
+      Math.abs(c.chamfer) > 0.002 ||
+      Math.abs(c.roundness ?? 0) > 0.002
   );
 }
 
@@ -86,6 +87,7 @@ export function updateSingleCornerDeform(
     dz: clampNum(patch.dz, prev.dz, -1.2, 1.2),
     bendDeg: clampNum(patch.bendDeg, prev.bendDeg, -140, 140),
     chamfer: clampNum(patch.chamfer, prev.chamfer, 0, 0.75),
+    roundness: clampNum(patch.roundness, prev.roundness ?? 0, 0, 1),
   };
   return next;
 }
@@ -121,12 +123,14 @@ export function deformVertexByCorners(
 
   for (let i = 0; i < 4; i++) {
     const c = corners[i];
+    const roundness = Math.max(0, Math.min(1, c.roundness ?? 0));
     if (
       Math.abs(c.dx) <= 0.0005 &&
       Math.abs(c.dy) <= 0.0005 &&
       Math.abs(c.dz) <= 0.0005 &&
       Math.abs(c.bendDeg) <= 0.25 &&
-      Math.abs(c.chamfer) <= 0.0005
+      Math.abs(c.chamfer) <= 0.0005 &&
+      roundness <= 0.0005
     ) {
       continue;
     }
@@ -146,6 +150,26 @@ export function deformVertexByCorners(
       const pull = c.chamfer * Math.pow(wx * wy, 1.4);
       ox -= sx * hx * pull;
       oy -= sy * hy * pull;
+    }
+
+    // Smooth radial fillet rounding for the selected corner (0..1)
+    if (roundness > 0.001) {
+      const filletRadius = 0.45 * roundness;
+      const ax = Math.max(0, sx * nx - (1 - filletRadius));
+      const ay = Math.max(0, sy * ny - (1 - filletRadius));
+      if (ax > 0 && ay > 0) {
+        const dist = Math.hypot(ax, ay);
+        if (dist > filletRadius) {
+          const clampedScale = filletRadius / Math.max(1e-5, dist);
+          const targetNx = sx * (1 - filletRadius + ax * clampedScale);
+          const targetNy = sy * (1 - filletRadius + ay * clampedScale);
+          ox += (targetNx - nx) * hx * 0.92;
+          oy += (targetNy - ny) * hy * 0.92;
+        }
+      }
+      // Subtle Z-edge bevel soften near the rounded corner
+      const edgeWeight = Math.pow(wx * wy, 1.8) * roundness * 0.16;
+      oz *= 1 - edgeWeight;
     }
 
     // Localized corner bend rotates/arcs this quadrant smoothly out along Z/Y
