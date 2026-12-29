@@ -1,0 +1,127 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isValidStudioBackground(bg) {
+      return bg is map
+        && bg.keys().hasAll(['preset', 'label', 'skyTop', 'skyBottom', 'accentColor', 'sceneKind'])
+        && bg.keys().hasOnly(['preset', 'label', 'skyTop', 'skyBottom', 'accentColor', 'sceneKind', 'customPrompt', 'trafficSpeed'])
+        && bg.preset is string && bg.preset.size() >= 1 && bg.preset.size() <= 40
+        && bg.label is string && bg.label.size() >= 1 && bg.label.size() <= 80
+        && bg.skyTop is string && bg.skyTop.size() >= 4 && bg.skyTop.size() <= 32
+        && bg.skyBottom is string && bg.skyBottom.size() >= 4 && bg.skyBottom.size() <= 32
+        && bg.accentColor is string && bg.accentColor.size() >= 4 && bg.accentColor.size() <= 32
+        && bg.sceneKind is string && bg.sceneKind.size() >= 1 && bg.sceneKind.size() <= 40;
+    }
+
+    function isValidCloudProject(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'title',
+          'modelId',
+          'modelName',
+          'orderIndex',
+          'drawnObjects',
+          'partOverrides',
+          'studioBackground',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'title',
+          'modelId',
+          'modelName',
+          'orderIndex',
+          'drawnObjects',
+          'partOverrides',
+          'studioBackground',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.ownerId is string && isValidId(data.ownerId) && data.ownerId == userId
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.modelId is string && data.modelId.size() >= 1 && data.modelId.size() <= 128
+        && data.modelName is string && data.modelName.size() >= 1 && data.modelName.size() <= 120
+        && data.orderIndex is number && data.orderIndex >= 0 && data.orderIndex <= 1000
+        && data.drawnObjects is list
+        && data.drawnObjects.size() <= 60
+        && (data.drawnObjects.size() == 0 || data.drawnObjects[0] is map)
+        && data.partOverrides is map
+        && data.partOverrides.keys().size() <= 120
+        && isValidStudioBackground(data.studioBackground)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /users/{userId}/projects/{projectId} {
+      allow get: if isOwner(userId)
+        && isValidId(userId)
+        && isValidId(projectId)
+        && existing().ownerId == request.auth.uid;
+
+      allow list: if isOwner(userId)
+        && resource.data.ownerId == request.auth.uid;
+
+      allow create: if isOwner(userId)
+        && isValidId(userId)
+        && isValidId(projectId)
+        && isValidCloudProject(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isOwner(userId)
+        && isValidId(userId)
+        && isValidId(projectId)
+        && isValidCloudProject(incoming(), userId)
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title',
+          'modelId',
+          'modelName',
+          'orderIndex',
+          'drawnObjects',
+          'partOverrides',
+          'studioBackground',
+          'updatedAt'
+        ]);
+
+      allow delete: if isOwner(userId)
+        && isValidId(userId)
+        && isValidId(projectId)
+        && existing().ownerId == request.auth.uid;
+    }
+  }
+}

@@ -35,6 +35,7 @@ import {
 } from './src/utils/unifiedStudioLogic.ts';
 import { ONLINE_REAL_ECE_CATALOG } from './src/utils/customComponentLibrary.ts';
 import { isBlockedInternalHostname } from './src/utils/mcpManagerLogic.ts';
+import { snapPartsToConnectedAssembly } from './src/utils/edgeContour3d.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -2198,6 +2199,698 @@ Perform a complete 3D spatial reconstruction:
       const formatted = formatGeminiApiError(err, 'Live 3D object creation failed');
       console.error('[api/live-3d-create]', formatted.message);
       res.status(formatted.statusCode).json({ error: formatted.message });
+    }
+  });
+
+  // Server-side Google Search Grounded Reference Verification (Gemini Interactions API)
+  app.post('/api/reference-search', async (req, res) => {
+    const query = typeof req.body?.query === 'string' ? req.body.query.trim() : '';
+    if (!query || query.length > 160) {
+      res.status(400).json({ error: 'Provide a valid object or product name (1–160 characters) to search.' });
+      return;
+    }
+
+    try {
+      const ai = createGeminiClient();
+      const prompt = `Search Google for real-world structural reference specifications of: "${query}".
+Return ONLY a valid compact JSON object (no markdown fences) with these exact fields:
+{
+  "name": "Clean product/object name",
+  "summary": "2-sentence structural description describing real proportions, silhouette, and signature details",
+  "proportions": "Typical real-world dimensions or ratio (e.g. '65cm diameter × 22cm width' or '1.88m tall humanoid')",
+  "recommendedArchetype": "one of: iron_man | humanoid | tire | vehicle | mechanical | object",
+  "parts": ["5 to 8 key physical sub-parts visible on the real product"],
+  "colors": ["3 to 4 realistic hex color codes like #18181b"],
+  "materials": ["3 to 4 realistic surface materials like matte rubber, brushed alloy"],
+  "parts3d": [
+    { "name": "Part name", "shape": "box|sphere|cylinder|cone|torus|capsule|pyramid", "colorHex": "#18181b", "material": "matte rubber", "position": [0, 0, 0], "rotation": [0, 0, 0], "scale": [0.5, 0.5, 0.5] }
+  ]
+}
+Include 6 to 10 accurate positioned parts in "parts3d" centered around [0, 0, 0] matching real proportions.`;
+
+      const interaction = await ai.interactions.create({
+        model: 'gemini-helium',
+        input: prompt,
+        tools: [{ type: 'google_search' }],
+        store: false,
+      });
+
+      let rawText = '';
+      const sources: Array<{ title: string; url: string }> = [];
+      const seenUrls = new Set<string>();
+
+      for (const step of interaction.steps ?? []) {
+        if (step.type !== 'model_output') continue;
+        for (const block of step.content ?? []) {
+          if (block.type === 'text') {
+            rawText += block.text ?? '';
+            for (const ann of (block as { annotations?: Array<{ type?: string; title?: string; url?: string }> }).annotations ?? []) {
+              if (ann.type === 'url_citation' && typeof ann.url === 'string' && ann.url.startsWith('http')) {
+                if (!seenUrls.has(ann.url)) {
+                  seenUrls.add(ann.url);
+                  sources.push({
+                    title: typeof ann.title === 'string' && ann.title.trim() ? ann.title.trim() : new URL(ann.url).hostname,
+                    url: ann.url,
+                  });
+                }
+              }
+            }
+          }
+        }
+      }
+
+      const jsonMatch = rawText.replace(/```json\s*/gi, '').replace(/```/g, '').match(/\{[\s\S]*\}/);
+      if (!jsonMatch) {
+        res.status(502).json({ error: 'Search returned an unexpected format. Please try again.' });
+        return;
+      }
+      const parsed = JSON.parse(jsonMatch[0]) as Record<string, unknown>;
+      const validArchetypes = new Set(['iron_man', 'humanoid', 'tire', 'vehicle', 'mechanical', 'object']);
+      const rawArch = typeof parsed.recommendedArchetype === 'string' ? parsed.recommendedArchetype : 'object';
+      const fallbackArch = /iron\s*man|mark\s*(vi|6)/i.test(query)
+        ? 'iron_man'
+        : /tire|tyre|wheel/i.test(query)
+          ? 'tire'
+          : /human|character|hero|robot|person/i.test(query)
+            ? 'humanoid'
+            : 'object';
+
+      const validShapes = new Set(['box', 'sphere', 'cylinder', 'cone', 'torus', 'capsule', 'pyramid']);
+      const rawParts3d = Array.isArray(parsed.parts3d) ? parsed.parts3d : [];
+      const parts3d = rawParts3d
+        .filter((p): p is Record<string, unknown> => Boolean(p && typeof p === 'object'))
+        .slice(0, 12)
+        .map((p, idx) => ({
+          name: typeof p.name === 'string' && p.name.trim() ? p.name.trim() : `Part ${idx + 1}`,
+          shape: typeof p.shape === 'string' && validShapes.has(p.shape) ? p.shape : 'box',
+          colorHex: typeof p.colorHex === 'string' && /^#[0-9a-f]{6}$/i.test(p.colorHex) ? p.colorHex : '#38bdf8',
+          material: typeof p.material === 'string' ? p.material : 'metallic',
+          position: Array.isArray(p.position) && p.position.length === 3 ? p.position.map(Number) : [0, 0, 0],
+          rotation: Array.isArray(p.rotation) && p.rotation.length === 3 ? p.rotation.map(Number) : [0, 0, 0],
+          scale: Array.isArray(p.scale) && p.scale.length === 3 ? p.scale.map(Number) : [0.4, 0.4, 0.4],
+        }));
+
+      res.json({
+        query,
+        name: typeof parsed.name === 'string' && parsed.name.trim() ? parsed.name.trim() : query,
+        summary: typeof parsed.summary === 'string' ? parsed.summary.trim() : '',
+        proportions: typeof parsed.proportions === 'string' ? parsed.proportions.trim() : 'Standard 1:1 scale',
+        recommendedArchetype: validArchetypes.has(rawArch) ? rawArch : fallbackArch,
+        parts: Array.isArray(parsed.parts) ? parsed.parts.filter((p): p is string => typeof p === 'string').slice(0, 10) : [],
+        colors: Array.isArray(parsed.colors) ? parsed.colors.filter((c): c is string => typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c)).slice(0, 6) : [],
+        materials: Array.isArray(parsed.materials) ? parsed.materials.filter((m): m is string => typeof m === 'string').slice(0, 6) : [],
+        parts3d,
+        sources: sources.slice(0, 8),
+      });
+    } catch (err) {
+      const formatted = formatGeminiApiError(err, 'Google Search reference verification failed');
+      console.error('[api/reference-search]', formatted.message);
+      res.status(formatted.statusCode).json({ error: formatted.message });
+    }
+  });
+
+  // Server-side YOLO-style Detection + Tripo-style Multi-Part 3D Blueprint Analyzer
+  app.post('/api/yolo-tripo-analyze', async (req, res) => {
+    const rawBase64 = typeof req.body?.imageBase64 === 'string' ? req.body.imageBase64.trim() : '';
+    const hint = typeof req.body?.hint === 'string' ? req.body.hint.trim().slice(0, 160) : '';
+
+    let mimeType = '';
+    let base64Data = '';
+
+    if (rawBase64.startsWith('data:image/')) {
+      const m = rawBase64.match(/^data:(image\/(?:png|jpeg|jpg|webp));base64,(.+)$/i);
+      if (m) {
+        mimeType = m[1].toLowerCase() === 'image/jpg' ? 'image/jpeg' : m[1].toLowerCase();
+        base64Data = m[2];
+      }
+    }
+
+    if (!base64Data) {
+      res.status(400).json({ error: 'Attach or upload a valid PNG/JPEG/WebP image for YOLO & Tripo 3D analysis.' });
+      return;
+    }
+
+    try {
+      const ai = createGeminiClient();
+      const interaction = await ai.interactions.create({
+        model: 'gemini-helium',
+        input: [
+          {
+            type: 'image',
+            data: base64Data,
+            mime_type: mimeType as 'image/png' | 'image/jpeg' | 'image/webp',
+          },
+          {
+            type: 'text',
+            text: `Run a YOLO-style multi-part object detection pass AND a Tripo-style TRUE 3D multi-part mesh reconstruction plan on this image.${hint ? ` User hint: "${hint}".` : ''}
+Detect 5 to 10 major visible parts with accurate normalized bounding boxes [x, y, w, h] in 0..1 coordinates, confidence 0.55..0.99, dominant hex color, and surface material.
+For "parts", output 6 to 12 individually positioned 3D CAD sub-parts centered around [0, 0, 0] (coordinates in -1.2 to 1.2 range, scales in 0.08 to 1.4 range, rotation in radians) using shapes: box | sphere | cylinder | cone | torus | capsule | pyramid so the reconstructed object visibly matches the real silhouette and proportions of the photo! Also specify the 3D archetype and whether a humanoid skeletal rig should be attached.`,
+          },
+        ],
+        response_format: {
+          type: 'object',
+          properties: {
+            objectName: { type: 'string' },
+            archetype: {
+              type: 'string',
+              enum: ['iron_man', 'humanoid', 'tire', 'vehicle', 'mechanical', 'object'],
+            },
+            riggable: { type: 'boolean' },
+            summary: { type: 'string' },
+            colors: { type: 'array', items: { type: 'string' } },
+            detections: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  id: { type: 'string' },
+                  label: { type: 'string' },
+                  confidence: { type: 'number' },
+                  bbox: { type: 'array', items: { type: 'number' } },
+                  colorHex: { type: 'string' },
+                  material: { type: 'string' },
+                },
+                required: ['id', 'label', 'confidence', 'bbox', 'colorHex', 'material'],
+              },
+            },
+            parts: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  name: { type: 'string' },
+                  shape: {
+                    type: 'string',
+                    enum: ['box', 'sphere', 'cylinder', 'cone', 'torus', 'capsule', 'pyramid'],
+                  },
+                  colorHex: { type: 'string' },
+                  material: { type: 'string' },
+                  position: { type: 'array', items: { type: 'number' } },
+                  rotation: { type: 'array', items: { type: 'number' } },
+                  scale: { type: 'array', items: { type: 'number' } },
+                  metalness: { type: 'number' },
+                  roughness: { type: 'number' },
+                  emissiveIntensity: { type: 'number' },
+                },
+                required: ['name', 'shape', 'colorHex', 'material', 'position', 'rotation', 'scale'],
+              },
+            },
+          },
+          required: ['objectName', 'archetype', 'riggable', 'summary', 'colors', 'detections', 'parts'],
+        },
+        store: false,
+      });
+
+      let textOut = '';
+      for (const step of interaction.steps ?? []) {
+        if (step.type !== 'model_output') continue;
+        for (const block of step.content ?? []) {
+          if (block.type === 'text') textOut += block.text ?? '';
+        }
+      }
+      const jsonMatch = textOut.replace(/```json\s*/gi, '').replace(/```/g, '').match(/\{[\s\S]*\}/);
+      if (!jsonMatch) {
+        throw new Error('Model returned malformed JSON for 3D analysis.');
+      }
+      const parsed = JSON.parse(jsonMatch[0]) as {
+        objectName?: string;
+        archetype?: string;
+        riggable?: boolean;
+        summary?: string;
+        colors?: string[];
+        detections?: unknown[];
+        parts?: Array<{
+          name: string;
+          shape: 'box' | 'sphere' | 'cylinder' | 'cone' | 'torus' | 'capsule' | 'pyramid';
+          colorHex: string;
+          material: string;
+          position?: [number, number, number];
+          rotation?: [number, number, number];
+          scale?: [number, number, number];
+          metalness?: number;
+          roughness?: number;
+          emissiveIntensity?: number;
+        }>;
+      };
+      // Automatically snap any disconnected/floating sub-parts flush so zero parts float!
+      const rawParts = Array.isArray(parsed.parts) ? parsed.parts : [];
+      const snapped = snapPartsToConnectedAssembly(rawParts, 0.03);
+      res.json({
+        ...parsed,
+        parts: snapped.parts,
+        autoConnectedCount: snapped.snappedCount,
+        engineUsed: typeof req.body?.engine === 'string' ? req.body.engine : 'tripo_sr',
+        providerUsed: 'gemini-helium',
+      });
+    } catch (err) {
+      const formatted = formatGeminiApiError(err, 'YOLO & Tripo 3D analysis failed');
+      console.error('[api/yolo-tripo-analyze]', formatted.message);
+      res.status(formatted.statusCode).json({ error: formatted.message });
+    }
+  });
+
+  // Helper: optionally query local Ollama/Qwen endpoint safely with short timeout
+  async function tryCallLocalOllama(params: {
+    endpoint?: string;
+    modelName: string;
+    prompt: string;
+    timeoutMs?: number;
+  }): Promise<string | null> {
+    const base = (params.endpoint || 'http://localhost:11434').replace(/\/+$/, '');
+    try {
+      const u = new URL(base);
+      const isLocalHost =
+        u.hostname === 'localhost' || u.hostname === '127.0.0.1' || u.hostname === '::1';
+      if (!isLocalHost || (u.protocol !== 'http:' && u.protocol !== 'https:')) {
+        return null;
+      }
+    } catch {
+      return null;
+    }
+
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), params.timeoutMs ?? 4500);
+    try {
+      const resp = await fetch(`${base}/api/generate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: ctrl.signal,
+        body: JSON.stringify({
+          model: params.modelName,
+          prompt: params.prompt,
+          format: 'json',
+          stream: false,
+        }),
+      });
+      if (!resp.ok) return null;
+      const data = (await resp.json()) as { response?: string };
+      return typeof data.response === 'string' && data.response.trim() ? data.response : null;
+    } catch {
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  // Check if local Ollama / Qwen service is running on localhost
+  app.post('/api/local-ai-status', async (req, res) => {
+    const rawEndpoint =
+      typeof req.body?.endpoint === 'string' && req.body.endpoint.trim()
+        ? req.body.endpoint.trim().replace(/\/+$/, '')
+        : 'http://localhost:11434';
+    try {
+      const u = new URL(rawEndpoint);
+      const isLocalHost =
+        u.hostname === 'localhost' || u.hostname === '127.0.0.1' || u.hostname === '::1';
+      if (!isLocalHost || (u.protocol !== 'http:' && u.protocol !== 'https:')) {
+        res.json({
+          available: false,
+          models: [],
+          reason: 'Local endpoint must be http://localhost:11434 or http://127.0.0.1',
+        });
+        return;
+      }
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 1600);
+      const resp = await fetch(`${rawEndpoint}/api/tags`, { signal: ctrl.signal });
+      clearTimeout(timer);
+      if (!resp.ok) {
+        res.json({ available: false, models: [], reason: `HTTP ${resp.status} from local Ollama.` });
+        return;
+      }
+      const data = (await resp.json()) as { models?: Array<{ name?: string }> };
+      const models = (data.models ?? [])
+        .map((m) => (typeof m.name === 'string' ? m.name : ''))
+        .filter(Boolean);
+      res.json({ available: true, models, endpoint: rawEndpoint });
+    } catch {
+      res.json({
+        available: false,
+        models: [],
+        reason: 'Local Ollama/Qwen not detected. Automatically using Gemini Cloud with self-healing.',
+      });
+    }
+  });
+
+  // Universal AI 3D Builder — creates ANY requested object with connected sharp-edged parts.
+  // Supports Local Ollama/Qwen first with automatic seamless fallback to Gemini Helium!
+  app.post('/api/ai-build-3d', async (req, res) => {
+    const userPrompt = typeof req.body?.prompt === 'string' ? req.body.prompt.trim().slice(0, 320) : '';
+    const provider = typeof req.body?.provider === 'string' ? req.body.provider : 'gemini';
+    const localEndpoint =
+      typeof req.body?.localEndpoint === 'string' ? req.body.localEndpoint.trim() : 'http://localhost:11434';
+    const customModel = typeof req.body?.localModel === 'string' ? req.body.localModel.trim() : '';
+
+    if (!userPrompt) {
+      res.status(400).json({ error: 'Please describe the 3D object you want to create.' });
+      return;
+    }
+
+    const planPrompt = `You are a precision CAD & 3D mesh architect. Build a TIGHTLY CONNECTED, SHARP-EDGED multi-part 3D model for: "${userPrompt}".
+Return ONLY valid JSON (no markdown):
+{
+  "objectName": "Clean name",
+  "archetype": "one of: iron_man | humanoid | tire | car | lorry | house | vehicle | mechanical | object",
+  "riggable": false,
+  "summary": "1 sentence description",
+  "colors": ["#hex1", "#hex2", "#hex3"],
+  "parts": [
+    {
+      "name": "Part Name",
+      "shape": "box | sphere | cylinder | cone | torus | capsule | pyramid",
+      "colorHex": "#hex",
+      "material": "metallic | matte | glossy | neon",
+      "position": [x, y, z],
+      "rotation": [rx, ry, rz],
+      "scale": [sx, sy, sz],
+      "emissiveIntensity": 0
+    }
+  ]
+}
+CRITICAL RULES:
+- Include 8 to 14 distinct sub-parts.
+- Every single part MUST physically touch/connect to its parent or neighbor — NO floating gaps!
+- If the request is a sports car/sedan, set archetype="car".
+- If it is a lorry/truck, set archetype="lorry".
+- If it is a house/home/building, set archetype="house".
+- If it is Iron Man Mark VI, set archetype="iron_man".`;
+
+    const modelNameMap: Record<string, string> = {
+      ollama_qwen: customModel || 'qwen2.5-coder:7b',
+      ollama_llama: customModel || 'llama3.2:latest',
+      ollama_deepseek: customModel || 'deepseek-r1:7b',
+      qwen_local: customModel || 'qwen2.5:7b',
+    };
+
+    const sanitizeAndSnap = (rawJson: string, usedProvider: string, healed = false) => {
+      const cleaned = rawJson.replace(/```json\s*/gi, '').replace(/```/g, '').match(/\{[\s\S]*\}/);
+      if (!cleaned) return null;
+      const parsed = JSON.parse(cleaned[0]) as Record<string, unknown>;
+      const validShapes = new Set(['box', 'sphere', 'cylinder', 'cone', 'torus', 'capsule', 'pyramid']);
+      const validArch = new Set([
+        'iron_man', 'humanoid', 'tire', 'car', 'lorry', 'house', 'vehicle', 'mechanical', 'object',
+      ]);
+      const rawParts = Array.isArray(parsed.parts) ? parsed.parts : [];
+      const sanitizedParts = rawParts
+        .filter((p): p is Record<string, unknown> => Boolean(p && typeof p === 'object'))
+        .slice(0, 14)
+        .map((p, idx) => ({
+          name: typeof p.name === 'string' && p.name.trim() ? p.name.trim() : `Part ${idx + 1}`,
+          shape: (typeof p.shape === 'string' && validShapes.has(p.shape) ? p.shape : 'box') as
+            | 'box' | 'sphere' | 'cylinder' | 'cone' | 'torus' | 'capsule' | 'pyramid',
+          colorHex:
+            typeof p.colorHex === 'string' && /^#[0-9a-f]{6}$/i.test(p.colorHex)
+              ? p.colorHex
+              : '#38bdf8',
+          material: typeof p.material === 'string' ? p.material : 'metallic',
+          position: (Array.isArray(p.position) && p.position.length === 3
+            ? p.position.map((n) => (Number.isFinite(Number(n)) ? Number(n) : 0))
+            : [0, 0, 0]) as [number, number, number],
+          rotation: (Array.isArray(p.rotation) && p.rotation.length === 3
+            ? p.rotation.map((n) => (Number.isFinite(Number(n)) ? Number(n) : 0))
+            : [0, 0, 0]) as [number, number, number],
+          scale: (Array.isArray(p.scale) && p.scale.length === 3
+            ? p.scale.map((n) => Math.max(0.06, Number.isFinite(Number(n)) ? Number(n) : 0.4))
+            : [0.4, 0.4, 0.4]) as [number, number, number],
+          emissiveIntensity:
+            typeof p.emissiveIntensity === 'number' && Number.isFinite(p.emissiveIntensity)
+              ? p.emissiveIntensity
+              : 0,
+        }));
+      const snapped = snapPartsToConnectedAssembly(sanitizedParts, 0.03);
+      const rawArch = typeof parsed.archetype === 'string' ? parsed.archetype : 'object';
+      return {
+        objectName:
+          typeof parsed.objectName === 'string' && parsed.objectName.trim()
+            ? parsed.objectName.trim()
+            : userPrompt,
+        archetype: validArch.has(rawArch) ? rawArch : 'object',
+        riggable: Boolean(parsed.riggable),
+        summary: typeof parsed.summary === 'string' ? parsed.summary.trim() : '',
+        colors: Array.isArray(parsed.colors)
+          ? parsed.colors.filter((c): c is string => typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c))
+          : ['#38bdf8', '#94a3b8'],
+        detections: [],
+        parts: snapped.parts,
+        snappedCount: snapped.snappedCount,
+        providerUsed: usedProvider,
+        healed,
+      };
+    };
+
+    // 1. Try local Ollama/Qwen if requested
+    let fallbackReason = '';
+    if (provider in modelNameMap) {
+      const localResp = await tryCallLocalOllama({
+        endpoint: localEndpoint,
+        modelName: modelNameMap[provider]!,
+        prompt: planPrompt,
+      });
+      if (localResp) {
+        try {
+          const built = sanitizeAndSnap(localResp, `${provider} (${modelNameMap[provider]})`, false);
+          if (built && built.parts.length >= 2) {
+            res.json(built);
+            return;
+          }
+          fallbackReason = 'Local model JSON lacked multi-part structure; auto-healed via Gemini.';
+        } catch {
+          fallbackReason = 'Local model returned invalid JSON; auto-healed via Gemini.';
+        }
+      } else {
+        fallbackReason = 'Local Ollama/Qwen unreachable; automatically switched to Gemini Cloud.';
+      }
+    }
+
+    // 2. Gemini Cloud (with built-in self-healing connectivity solver!)
+    try {
+      const ai = createGeminiClient();
+      const interaction = await ai.interactions.create({
+        model: 'gemini-helium',
+        input: planPrompt,
+        response_format: { type: 'text', mime_type: 'application/json' },
+        store: false,
+      });
+      let textOut = '';
+      for (const step of interaction.steps ?? []) {
+        if (step.type !== 'model_output') continue;
+        for (const block of step.content ?? []) {
+          if (block.type === 'text') textOut += block.text ?? '';
+        }
+      }
+      const built = sanitizeAndSnap(textOut, 'gemini-helium', Boolean(fallbackReason));
+      if (!built || built.parts.length === 0) {
+        throw new Error('Could not parse structured 3D blueprint.');
+      }
+      res.json({ ...built, fallbackReason: fallbackReason || undefined });
+    } catch (err) {
+      const formatted = formatGeminiApiError(err, 'AI 3D build failed');
+      console.error('[api/ai-build-3d]', formatted.message);
+      res.status(formatted.statusCode).json({ error: formatted.message });
+    }
+  });
+
+  // AI Self-Healing Error Detector & Automatic 3D Rebuild using Gemini API
+  app.post('/api/ai-self-heal', async (req, res) => {
+    const errorMessage =
+      typeof req.body?.errorMessage === 'string' ? req.body.errorMessage.trim().slice(0, 600) : 'Unknown 3D build error';
+    const userPrompt =
+      typeof req.body?.userPrompt === 'string' ? req.body.userPrompt.trim().slice(0, 260) : 'precision 3D model';
+    const failedParts = Array.isArray(req.body?.parts) ? req.body.parts.slice(0, 14) : [];
+
+    try {
+      const ai = createGeminiClient();
+      const interaction = await ai.interactions.create({
+        model: 'gemini-helium',
+        input: `You are an autonomous 3D CAD self-healing engine.
+A 3D model build encountered an error and must be diagnosed, repaired, and rebuilt cleanly.
+Requested Object: "${userPrompt}"
+Error Message: "${errorMessage}"
+Previous Parts Snapshot (may be empty or disconnected): ${JSON.stringify(failedParts).slice(0, 2000)}
+
+Return ONLY valid JSON:
+{
+  "diagnosis": "Concise 1-sentence root cause explanation",
+  "fixApplied": "Concise 1-sentence description of how you fixed and reconnected the model",
+  "objectName": "Repaired model name",
+  "archetype": "one of: iron_man | humanoid | tire | car | lorry | house | vehicle | mechanical | object",
+  "riggable": false,
+  "summary": "1 sentence description",
+  "colors": ["#hex1", "#hex2", "#hex3"],
+  "parts": [
+    {
+      "name": "Connected Part",
+      "shape": "box | sphere | cylinder | cone | torus | capsule | pyramid",
+      "colorHex": "#hex",
+      "material": "metallic | matte | glossy | neon",
+      "position": [x, y, z],
+      "rotation": [rx, ry, rz],
+      "scale": [sx, sy, sz]
+    }
+  ]
+}
+Ensure 8 to 12 tightly connected parts with ZERO floating gaps.`,
+        response_format: { type: 'text', mime_type: 'application/json' },
+        store: false,
+      });
+
+      let textOut = '';
+      for (const step of interaction.steps ?? []) {
+        if (step.type !== 'model_output') continue;
+        for (const block of step.content ?? []) {
+          if (block.type === 'text') textOut += block.text ?? '';
+        }
+      }
+
+      const cleaned = textOut.replace(/```json\s*/gi, '').replace(/```/g, '').match(/\{[\s\S]*\}/);
+      if (!cleaned) {
+        throw new Error('Self-heal response was not valid JSON.');
+      }
+      const parsed = JSON.parse(cleaned[0]) as Record<string, unknown>;
+      const validShapes = new Set(['box', 'sphere', 'cylinder', 'cone', 'torus', 'capsule', 'pyramid']);
+      const validArch = new Set([
+        'iron_man', 'humanoid', 'tire', 'car', 'lorry', 'house', 'vehicle', 'mechanical', 'object',
+      ]);
+      const rawParts = Array.isArray(parsed.parts) ? parsed.parts : [];
+      const sanitized = rawParts
+        .filter((p): p is Record<string, unknown> => Boolean(p && typeof p === 'object'))
+        .slice(0, 14)
+        .map((p, idx) => ({
+          name: typeof p.name === 'string' && p.name.trim() ? p.name.trim() : `Part ${idx + 1}`,
+          shape: (typeof p.shape === 'string' && validShapes.has(p.shape) ? p.shape : 'box') as
+            | 'box' | 'sphere' | 'cylinder' | 'cone' | 'torus' | 'capsule' | 'pyramid',
+          colorHex:
+            typeof p.colorHex === 'string' && /^#[0-9a-f]{6}$/i.test(p.colorHex)
+              ? p.colorHex
+              : '#38bdf8',
+          material: typeof p.material === 'string' ? p.material : 'metallic',
+          position: (Array.isArray(p.position) && p.position.length === 3
+            ? p.position.map((n) => (Number.isFinite(Number(n)) ? Number(n) : 0))
+            : [0, 0, 0]) as [number, number, number],
+          rotation: (Array.isArray(p.rotation) && p.rotation.length === 3
+            ? p.rotation.map((n) => (Number.isFinite(Number(n)) ? Number(n) : 0))
+            : [0, 0, 0]) as [number, number, number],
+          scale: (Array.isArray(p.scale) && p.scale.length === 3
+            ? p.scale.map((n) => Math.max(0.06, Number.isFinite(Number(n)) ? Number(n) : 0.4))
+            : [0.4, 0.4, 0.4]) as [number, number, number],
+        }));
+
+      const snapped = snapPartsToConnectedAssembly(sanitized, 0.03);
+      const rawArch = typeof parsed.archetype === 'string' ? parsed.archetype : 'object';
+      res.json({
+        healed: true,
+        diagnosis: typeof parsed.diagnosis === 'string' ? parsed.diagnosis : 'Detected invalid or disconnected 3D geometry.',
+        fixApplied:
+          typeof parsed.fixApplied === 'string'
+            ? parsed.fixApplied
+            : `Rebuilt model and auto-connected ${snapped.snappedCount} joints.`,
+        objectName:
+          typeof parsed.objectName === 'string' && parsed.objectName.trim()
+            ? parsed.objectName.trim()
+            : userPrompt,
+        archetype: validArch.has(rawArch) ? rawArch : 'object',
+        riggable: Boolean(parsed.riggable),
+        summary: typeof parsed.summary === 'string' ? parsed.summary : '',
+        colors: Array.isArray(parsed.colors)
+          ? parsed.colors.filter((c): c is string => typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c))
+          : ['#38bdf8', '#94a3b8'],
+        detections: [],
+        parts: snapped.parts,
+        snappedCount: snapped.snappedCount,
+        providerUsed: 'gemini-helium-self-heal',
+      });
+    } catch (err) {
+      const formatted = formatGeminiApiError(err, 'AI Self-Heal rebuild failed');
+      console.error('[api/ai-self-heal]', formatted.message);
+      res.status(formatted.statusCode).json({ error: formatted.message });
+    }
+  });
+
+  // Phase 1 S-S-M-P-C 3D Meta-Prompt Optimizer for AI-to-Blender Pipeline
+  app.post('/api/optimize-3d-prompt', async (req, res) => {
+    const idea = typeof req.body?.idea === 'string' ? req.body.idea.trim().slice(0, 320) : '';
+    const goal = typeof req.body?.goal === 'string' ? req.body.goal.trim() : 'game_asset';
+    if (!idea) {
+      res.status(400).json({ error: 'Please enter a rough 3D object idea first.' });
+      return;
+    }
+
+    const triTarget =
+      goal === 'animated_character'
+        ? '18,000 – 35,000 tris (A-pose symmetrical topology for Rigify/Mixamo)'
+        : goal === 'product_render'
+          ? '40,000 – 120,000 tris (high-detail bevels & studio PBR)'
+          : '10,000 – 25,000 tris (clean game-ready low/mid-poly)';
+
+    try {
+      const ai = createGeminiClient();
+      const interaction = await Promise.race([
+        ai.interactions.create({
+          model: 'gemini-helium',
+          input: `Act as an expert 3D Technical Artist specializing in AI-to-3D generation (Tripo AI, Meshy, Blender).
+Convert this simple object idea into a highly optimized 3D generation prompt using this exact S-S-M-P-C structure.
+Target Goal: ${goal} (${triTarget})
+My Object Idea: "${idea}"
+
+Constraints:
+- Single isolated 3D asset only, NO background environments, NO ground planes, NO multiple disconnected objects.
+- Avoid smoke, fire, glowing particles, or glass transparency that breaks 3D meshes.
+- Keep "optimizedPrompt" under 60 words as a single comma-separated paragraph.
+
+Return ONLY valid JSON:
+{
+  "subject": "...",
+  "style": "...",
+  "materials": "...",
+  "structurePose": "...",
+  "lightingFraming": "...",
+  "optimizedPrompt": "single comma-separated paragraph under 60 words"
+}`,
+          response_format: { type: 'text', mime_type: 'application/json' },
+          store: false,
+        }),
+        new Promise<never>((_, reject) =>
+          setTimeout(() => reject(new Error('optimize_timeout')), 9000)
+        ),
+      ]);
+
+      let textOut = '';
+      for (const step of interaction.steps ?? []) {
+        if (step.type !== 'model_output') continue;
+        for (const block of step.content ?? []) {
+          if (block.type === 'text') textOut += block.text ?? '';
+        }
+      }
+      const match = textOut.replace(/```json\s*/gi, '').replace(/```/g, '').match(/\{[\s\S]*\}/);
+      if (!match) {
+        throw new Error('Prompt optimizer returned invalid format.');
+      }
+      const parsed = JSON.parse(match[0]) as Record<string, unknown>;
+      res.json({
+        subject: typeof parsed.subject === 'string' ? parsed.subject : idea,
+        style: typeof parsed.style === 'string' ? parsed.style : 'hard-surface stylized 3D asset',
+        materials: typeof parsed.materials === 'string' ? parsed.materials : 'matte painted alloy, brushed metal, subtle roughness',
+        structurePose: typeof parsed.structurePose === 'string' ? parsed.structurePose : 'symmetrical geometry, watertight solid mesh',
+        lightingFraming: typeof parsed.lightingFraming === 'string' ? parsed.lightingFraming : 'neutral white studio lighting, centered, plain background',
+        optimizedPrompt:
+          typeof parsed.optimizedPrompt === 'string' && parsed.optimizedPrompt.trim()
+            ? parsed.optimizedPrompt.trim()
+            : `A single isolated ${idea}, ${goal === 'animated_character' ? 'symmetrical A-pose, ' : ''}clean watertight solid geometry, brushed metallic and matte PBR surfaces, centered full-object view, neutral studio lighting, plain background, no floor, no particles.`,
+        triTarget,
+      });
+    } catch {
+      // Deterministic S-S-M-P-C fallback so Phase 1 never fails with a system error!
+      const isChar = goal === 'animated_character';
+      res.json({
+        subject: `Single isolated ${idea} with crisp distinct proportions`,
+        style: goal === 'product_render' ? 'photorealistic showcase studio asset' : 'clean game-ready hard-surface 3D asset',
+        materials: 'matte anodized surfaces, brushed aluminum trim, balanced PBR roughness and metallic maps',
+        structurePose: isChar ? 'symmetrical A-pose, watertight solid geometry' : 'symmetrical geometry, tightly connected watertight solid mesh',
+        lightingFraming: 'neutral white studio lighting, centered full-object view, plain background, no floor',
+        optimizedPrompt: `A single isolated ${idea}${isChar ? ' in a symmetrical A-pose' : ''}, clean hard-surface ${goal.replace('_', ' ')} style, brushed metal and matte PBR surfaces, watertight solid geometry, crisp silhouette, centered full-object view, neutral studio lighting, plain background, no floor, no glowing particles.`,
+        triTarget,
+        fallbackUsed: true,
+      });
     }
   });
 

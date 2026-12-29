@@ -1258,6 +1258,16 @@ export function mergeTwoDrawnObjects(
     ],
   }));
 
+  const r3 = (v: number) => Math.round(v * 1000) / 1000;
+  const toRelativeOrig = (o: DrawnObject3D): DrawnObject3D => ({
+    ...o,
+    position: [
+      r3(o.position[0] - cx),
+      r3(o.position[1] - cy),
+      r3(o.position[2] - cz),
+    ],
+  });
+
   const mergedObject: DrawnObject3D = {
     id: `draw-merged-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
     name: `${primary.name} + ${secondary.name}`,
@@ -1272,6 +1282,7 @@ export function mergeTwoDrawnObjects(
     emissiveIntensity: primary.emissiveIntensity,
     wireframe: Boolean(primary.wireframe && secondary.wireframe),
     children: localizedChildren,
+    mergedChildren: [toRelativeOrig(primary), toRelativeOrig(secondary)],
     createdAt: Date.now(),
   };
 

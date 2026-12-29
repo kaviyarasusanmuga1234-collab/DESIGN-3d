@@ -4,6 +4,10 @@ import {
   downsampleFloat32Buffer,
   float32ToPcm16Base64,
 } from '../utils/voiceAudioLogic';
+import {
+  cancelAllBrowserSpeech,
+  setGeminiLiveVoiceActive,
+} from '../utils/voiceReplySpeaker';
 
 export interface LiveVoiceCallbacks {
   onStatusChange: (status: LiveVoiceStatus, error?: string) => void;
@@ -100,6 +104,8 @@ export class GeminiLiveVoiceClient {
           if (msg.type === 'ready') {
             if (!this.readyForAudio) {
               this.readyForAudio = true;
+              setGeminiLiveVoiceActive(true);
+              cancelAllBrowserSpeech();
               this.startMicStreaming();
               this.callbacks.onStatusChange('connected');
               if (initialContext) {
@@ -107,6 +113,7 @@ export class GeminiLiveVoiceClient {
               }
             }
           } else if (msg.type === 'audio' && typeof msg.data === 'string') {
+            cancelAllBrowserSpeech();
             this.scheduleAudioChunk(msg.data);
           } else if (msg.type === 'interrupted') {
             this.clearPlaybackQueue();
@@ -157,6 +164,7 @@ export class GeminiLiveVoiceClient {
   private cleanupResources(): void {
     this.active = false;
     this.readyForAudio = false;
+    setGeminiLiveVoiceActive(false);
     this.clearPlaybackQueue();
 
     if (this.processor) {

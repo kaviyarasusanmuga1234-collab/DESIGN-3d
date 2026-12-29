@@ -290,9 +290,7 @@ export function StudioMenuBar({
       >
         {/* Row 1: Primary Studio, Live 3D Creator & Semantic Scene Inspector Launchers */}
         <div
-          className={`grid gap-1.5 w-full ${
-            onOpenLive3DCreator && onToggleSemanticInspector ? 'grid-cols-3' : 'grid-cols-2'
-          }`}
+          className="grid gap-1.5 w-full grid-cols-2"
         >
           <button
             type="button"
@@ -318,19 +316,6 @@ export function StudioMenuBar({
               </span>
             )}
           </button>
-
-          {onOpenLive3DCreator && (
-            <button
-              type="button"
-              data-testid="open-live-3d-creator-btn"
-              onClick={onOpenLive3DCreator}
-              title="Live 3D Object Creating — Capture real object on camera, analyze in 3D & build multi-part model"
-              className="w-full h-8 px-2 rounded-lg border border-sky-400/30 bg-sky-500/12 text-sky-100 hover:bg-sky-500/22 hover:border-sky-300/50 text-[11px] font-semibold tracking-[-0.01em] inline-flex items-center justify-center gap-1.5 leading-none transition-colors duration-150 cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70"
-            >
-              <Camera className="w-3.5 h-3.5 text-sky-300 shrink-0" />
-              <span className="truncate">Live 3D</span>
-            </button>
-          )}
 
           {onToggleSemanticInspector && (
             <button
@@ -539,10 +524,6 @@ export function StudioMenuBar({
                     />
                   </div>
                 )}
-                <button type="button" role="menuitemcheckbox" aria-checked={liveCameraBg} data-testid="menu-item-live-cam-bg" onClick={() => runAndClose(onToggleLiveCameraBg)} className={itemBtnClass}>
-                  <span className="flex items-center gap-2"><Camera className="w-3.5 h-3.5 text-emerald-400" /><span>Live Camera BG (AR)</span></span>
-                  {liveCameraBg && <Check className="w-3.5 h-3.5 text-emerald-300" />}
-                </button>
                 <button type="button" role="menuitemcheckbox" aria-checked={sizeMeasureVisible} data-testid="menu-item-size-measure" onClick={() => runAndClose(onToggleSizeMeasure)} className={itemBtnClass}>
                   <span className="flex items-center gap-2"><Ruler className="w-3.5 h-3.5 text-amber-300" /><span>3D Size Measure Rulers</span></span>
                   <span className="flex items-center gap-1.5"><span className="text-[10px] font-mono-tabular text-slate-400">Shift+M</span>{sizeMeasureVisible && <Check className="w-3.5 h-3.5 text-amber-300" />}</span>
@@ -805,25 +786,6 @@ export function StudioMenuBar({
                 <button type="button" role="menuitem" onClick={() => runAndClose(onOpenEceLabTab)} className={itemBtnClass}>
                   <span className="flex items-center gap-2"><Cpu className="w-3.5 h-3.5 text-emerald-300" />ECE / Online PCB Library</span>
                 </button>
-                {onOpenLive3DCreator && (
-                  <button
-                    type="button"
-                    role="menuitem"
-                    data-testid="menu-live-3d-creator-btn"
-                    onClick={() => runAndClose(onOpenLive3DCreator)}
-                    className={itemBtnClass}
-                  >
-                    <span className="flex items-center gap-2">
-                      <Camera className="w-3.5 h-3.5 text-sky-300" />
-                      Live 3D Object Creator…
-                    </span>
-                  </button>
-                )}
-                {onOpenCameraScanner && (
-                  <button type="button" role="menuitem" onClick={() => runAndClose(onOpenCameraScanner)} className={itemBtnClass}>
-                    <span className="flex items-center gap-2"><ScanLine className="w-3.5 h-3.5 text-cyan-300" />Live Camera 3D Scanner…</span>
-                  </button>
-                )}
                 <div className="my-1 border-t border-slate-800" />
                 {onToggleBlenderComplete && (
                   <button
@@ -898,20 +860,6 @@ export function StudioMenuBar({
             </button>
           )}
 
-          {/* Button 2 (CSS selector 2): Live Camera 3D Object Scanner Launcher */}
-          {onOpenCameraScanner && (
-            <button
-              type="button"
-              data-testid="open-camera-scanner-btn"
-              onClick={onOpenCameraScanner}
-              title="Open Live Camera 3D Object Scanner"
-              className="w-full h-8 px-2 rounded-lg border border-white/[0.08] bg-white/[0.035] text-slate-200 hover:bg-white/[0.08] hover:border-white/[0.15] hover:text-white text-[11px] font-medium tracking-[-0.01em] inline-flex items-center justify-center gap-1.5 leading-none transition-colors duration-150 cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70"
-            >
-              <ScanLine className="w-3.5 h-3.5 text-sky-400 shrink-0" />
-              <span className="truncate">Scan 3D</span>
-            </button>
-          )}
-
           {/* Button 3 (CSS selector 3): ECE Lab */}
           <button
             type="button"
@@ -934,23 +882,6 @@ export function StudioMenuBar({
           >
             <Bot className="w-3.5 h-3.5 text-sky-400 shrink-0" />
             <span className="truncate">AI + MCP</span>
-          </button>
-
-          {/* Button 5 (CSS selector 5): UNIFIED HAND TRACKING CAMERA BUTTON */}
-          <button
-            type="button"
-            data-testid="menu-hand-cam-btn"
-            aria-pressed={handDrawTrackingActive}
-            onClick={onToggleHandDrawTracking}
-            title="Unified Hand Tracking Camera — touch/move objects, pinch-zoom, draw 3D, click UI buttons"
-            className={`w-full h-8 px-2 rounded-lg border text-[11px] font-medium tracking-[-0.01em] inline-flex items-center justify-center gap-1.5 leading-none transition-colors duration-150 cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/70 ${
-              handDrawTrackingActive
-                ? 'bg-emerald-500/16 border-emerald-400/45 text-emerald-100 hover:bg-emerald-500/24'
-                : 'bg-white/[0.035] border-white/[0.08] text-slate-200 hover:bg-white/[0.08] hover:border-white/[0.15] hover:text-white'
-            }`}
-          >
-            <Hand className={`w-3.5 h-3.5 shrink-0 ${handDrawTrackingActive ? 'text-emerald-300' : 'text-slate-400'}`} />
-            <span className="truncate">{handDrawTrackingActive ? 'Hand ON' : 'Hand Cam'}</span>
           </button>
 
           {/* Button 6 (CSS selector 4): VISUAL GESTURE-TO-VOICE TAMIL FEEDBACK TOGGLE */}

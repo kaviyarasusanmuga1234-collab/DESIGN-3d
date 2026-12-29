@@ -613,6 +613,24 @@ export interface DrawnObject3D {
   image3d?: ImageTo3DData;
   externalModel?: ExternalModelData;
   children?: DrawnPrimitiveChild[];
+  mergedChildren?: DrawnObject3D[];
+  rigAction?: 'idle' | 'run' | 'jump' | 'fly' | 'wave' | 'tpose';
+  showSkeleton?: boolean;
+  archetype?:
+    | 'iron_man'
+    | 'humanoid'
+    | 'tire'
+    | 'car'
+    | 'lorry'
+    | 'house'
+    | 'vehicle'
+    | 'mechanical'
+    | 'object';
+  roofSeparated?: boolean;
+  hasInteriorFan?: boolean;
+  fanSpinSpeed?: number;
+  sharpEdges?: boolean;
+  smartAction?: SmartActionState;
   sources?: GroundingSource[];
   createdAt: number;
 }

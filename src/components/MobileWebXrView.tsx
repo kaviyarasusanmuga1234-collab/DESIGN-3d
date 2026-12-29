@@ -11,6 +11,10 @@ import {
 } from '../utils/blueprintLogic';
 import { createProceduralTexturePack } from '../three/proceduralTextures';
 import { buildPartGroup, disposeObject3D } from '../three/geometryBuilder';
+import {
+  acquireCameraStream,
+  releaseCameraStream,
+} from '../services/cameraAccessHub';
 
 interface MobileWebXrViewProps {
   payload: ArSyncSessionPayload;
@@ -339,10 +343,8 @@ export function MobileWebXrView({ payload, onExit }: MobileWebXrViewProps) {
         void xrSessionRef.current.end().catch(() => {});
         xrSessionRef.current = null;
       }
-      if (cameraStreamRef.current) {
-        cameraStreamRef.current.getTracks().forEach((t) => t.stop());
-        cameraStreamRef.current = null;
-      }
+      cameraStreamRef.current = null;
+      releaseCameraStream('mobile_webxr');
       controls.dispose();
       textures.dispose();
       disposeObject3D(scene);
@@ -418,31 +420,17 @@ export function MobileWebXrView({ payload, onExit }: MobileWebXrViewProps) {
 
   const handleToggleCameraAr = async () => {
     if (cameraArActive) {
-      cameraStreamRef.current?.getTracks().forEach((t) => t.stop());
       cameraStreamRef.current = null;
       if (cameraVideoRef.current) cameraVideoRef.current.srcObject = null;
+      releaseCameraStream('mobile_webxr');
       setCameraArActive(false);
       return;
     }
 
-    if (!navigator.mediaDevices?.getUserMedia) {
-      setStatusMessage('Camera unavailable in this browser.');
-      return;
-    }
-
     try {
-      let stream: MediaStream;
-      try {
-        stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: { ideal: 'environment' } },
-          audio: false,
-        });
-      } catch {
-        stream = await navigator.mediaDevices.getUserMedia({
-          video: true,
-          audio: false,
-        });
-      }
+      const stream = await acquireCameraStream('mobile_webxr', {
+        facingMode: 'environment',
+      });
       cameraStreamRef.current = stream;
       if (cameraVideoRef.current) {
         cameraVideoRef.current.srcObject = stream;
@@ -450,8 +438,12 @@ export function MobileWebXrView({ payload, onExit }: MobileWebXrViewProps) {
       }
       setCameraArActive(true);
       setStatusMessage('Camera AR active. Drag to position hologram.');
-    } catch {
-      setStatusMessage('Camera permission denied.');
+    } catch (err) {
+      const msg =
+        err && typeof err === 'object' && 'message' in err
+          ? String((err as { message: string }).message)
+          : 'Camera unavailable.';
+      setStatusMessage(msg);
     }
   };
 

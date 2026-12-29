@@ -1,5 +1,10 @@
 import type { HandLandmark2D, TrackedHand, TwoHandGestureSnapshot } from '../types/hololab';
 import { analyzeHandLandmarks, mapTwoHandSpreadToExplode } from '../utils/blueprintLogic';
+import {
+  acquireCameraStream,
+  classifyCameraError,
+  releaseCameraStream,
+} from './cameraAccessHub';
 
 const HAND_CONNECTIONS: [number, number][] = [
   [0, 1], [1, 2], [2, 3], [3, 4],
@@ -75,7 +80,7 @@ export interface HandTrackerCallbacks {
   onHandUiPinchAttempt?: (nx: number, ny: number) => boolean;
   onHandOrbit?: (deltaYaw: number, deltaPitch: number) => void;
   onHandPinchStart: (nx: number, ny: number) => void;
-  onHandPinchDrag: (dx: number, dy: number) => void;
+  onHandPinchDrag: (dx: number, dy: number, dz?: number, nx?: number, ny?: number) => void;
   onHandPinchEnd: () => void;
   onHandSignRemovePart?: () => void;
   onHandSignDeleteSelected?: () => void;
@@ -129,8 +134,13 @@ export class TwoHandTrackerService {
 
   // Hand sign state machines
   private wasPinching = false;
-  private lastPinchPos = { x: 0.5, y: 0.5 };
+  private lastPinchPos = { x: 0.5, y: 0.5, depth: 0.14 };
   private lastOrbitPalmPos: { x: number; y: number } | null = null;
+  private activeHandModeLabel: string | null = null;
+
+  public setActiveHandModeLabel(label: string | null): void {
+    this.activeHandModeLabel = label;
+  }
   private deleteHoldStartedAt: number | null = null;
   private deleteHoldProgress = 0;
   private lastDeleteTriggerAt = 0;
@@ -189,41 +199,36 @@ export class TwoHandTrackerService {
     if (this.running) return true;
 
     try {
-      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-        this.callbacks.onError('Camera API unavailable in this browser.');
-        return false;
-      }
-
-      // Low-latency 640x480@60fps acquisition for instantaneous hand response
-      try {
-        this.stream = await navigator.mediaDevices.getUserMedia({
-          video: {
-            facingMode: 'user',
-            width: { ideal: 640 },
-            height: { ideal: 480 },
-            frameRate: { ideal: 60 },
-          },
-          audio: false,
-        });
-      } catch {
-        this.stream = await navigator.mediaDevices.getUserMedia({
-          video: true,
-          audio: false,
-        });
-      }
+      // Acquire from the unified single-stream Camera Access Hub (shares stream with Live BG, Scanner, etc.)
+      this.stream = await acquireCameraStream('hand_tracker', {
+        facingMode: 'user',
+        width: 640,
+        height: 480,
+        frameRate: 60,
+      });
 
       this.videoEl.muted = true;
       this.videoEl.playsInline = true;
       this.videoEl.autoplay = true;
-      this.videoEl.srcObject = this.stream;
+      if (this.videoEl.srcObject !== this.stream) {
+        this.videoEl.srcObject = this.stream;
+      }
 
-      await new Promise<void>((resolve, reject) => {
-        const onReady = () => {
+      await new Promise<void>((resolve) => {
+        let settled = false;
+        const done = () => {
+          if (settled) return;
+          settled = true;
           this.videoEl.removeEventListener('loadedmetadata', onReady);
-          this.videoEl.play().then(() => resolve()).catch(reject);
+          clearTimeout(timer);
+          resolve();
         };
+        const onReady = () => {
+          void this.videoEl.play().catch(() => {}).finally(done);
+        };
+        const timer = window.setTimeout(done, 1500);
         if (this.videoEl.readyState >= 1) {
-          this.videoEl.play().then(() => resolve()).catch(reject);
+          void this.videoEl.play().catch(() => {}).finally(done);
         } else {
           this.videoEl.addEventListener('loadedmetadata', onReady, { once: true });
         }
@@ -261,11 +266,11 @@ export class TwoHandTrackerService {
       this.loop();
       return true;
     } catch (err) {
-      const msg =
-        err instanceof Error
-          ? err.message
-          : 'Camera permission denied or hardware unavailable.';
-      this.callbacks.onError(`Hand camera error: ${msg}`);
+      const classified =
+        err && typeof err === 'object' && 'code' in err && 'message' in err
+          ? (err as { code: string; message: string })
+          : classifyCameraError(err);
+      this.callbacks.onError(classified.message);
       this.stop();
       return false;
     }
@@ -276,11 +281,9 @@ export class TwoHandTrackerService {
     this.wasPinching = false;
     cancelAnimationFrame(this.rafId);
 
-    if (this.stream) {
-      this.stream.getTracks().forEach((t) => t.stop());
-      this.stream = null;
-    }
+    this.stream = null;
     this.videoEl.srcObject = null;
+    releaseCameraStream('hand_tracker');
 
     if (this.landmarker?.close) {
       try {
@@ -364,28 +367,66 @@ export class TwoHandTrackerService {
     if (hands.length === 0) return;
 
     for (const hand of hands) {
-      const color = hand.isPinching ? '#f59e0b' : hand.isFist ? '#ef4444' : '#38bdf8';
-      ctx.strokeStyle = color;
-      ctx.lineWidth = 2;
+      const color = hand.isPinching ? '#f59e0b' : hand.isFist ? '#ef4444' : '#22d3ee';
 
+      // Translucent anatomical palm polygon fill so full hand structure reads instantly
+      const palmIds = [0, 1, 5, 9, 13, 17];
+      ctx.save();
+      ctx.beginPath();
+      palmIds.forEach((idx, k) => {
+        const pt = hand.landmarks[idx];
+        if (!pt) return;
+        const sx = (1 - pt.x) * width;
+        const sy = pt.y * height;
+        if (k === 0) ctx.moveTo(sx, sy);
+        else ctx.lineTo(sx, sy);
+      });
+      ctx.closePath();
+      ctx.fillStyle = hand.isPinching ? 'rgba(245, 158, 11, 0.16)' : 'rgba(34, 211, 238, 0.14)';
+      ctx.fill();
+      ctx.restore();
+
+      // Thick outer glow + sharp core bones for all 21 landmarks
+      ctx.save();
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
       for (const [a, b] of HAND_CONNECTIONS) {
         const ptA = hand.landmarks[a];
         const ptB = hand.landmarks[b];
         if (!ptA || !ptB) continue;
+        ctx.strokeStyle = hand.isPinching ? 'rgba(245, 158, 11, 0.35)' : 'rgba(34, 211, 238, 0.35)';
+        ctx.lineWidth = 6;
+        ctx.beginPath();
+        ctx.moveTo((1 - ptA.x) * width, ptA.y * height);
+        ctx.lineTo((1 - ptB.x) * width, ptB.y * height);
+        ctx.stroke();
+
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 2.4;
         ctx.beginPath();
         ctx.moveTo((1 - ptA.x) * width, ptA.y * height);
         ctx.lineTo((1 - ptB.x) * width, ptB.y * height);
         ctx.stroke();
       }
+      ctx.restore();
 
-      ctx.fillStyle = '#e0f2fe';
-      for (const pt of hand.landmarks) {
+      // Distinct joint spheres, larger wrist hub, and fingertip nodes
+      hand.landmarks.forEach((pt, idx) => {
+        const isTip = idx === 4 || idx === 8 || idx === 12 || idx === 16 || idx === 20;
+        const isWrist = idx === 0;
+        const radius = isWrist ? 6.5 : isTip ? 5 : 3.6;
+        const sx = (1 - pt.x) * width;
+        const sy = pt.y * height;
         ctx.beginPath();
-        ctx.arc((1 - pt.x) * width, pt.y * height, 2.5, 0, Math.PI * 2);
+        ctx.arc(sx, sy, radius, 0, Math.PI * 2);
+        ctx.fillStyle = isWrist ? '#38bdf8' : isTip ? '#fde68a' : '#e0f2fe';
         ctx.fill();
-      }
+        ctx.strokeStyle = '#07111f';
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+      });
 
-      // Precision Index Pointer Reticle (for clicking/grabbing/drawing)
+      // Precision Index Pointer Reticle (for clicking/grabbing/cropping/moving)
       const ix = (1 - hand.indexTip.x) * width;
       const iy = hand.indexTip.y * height;
       const signColor =
@@ -399,21 +440,21 @@ export class TwoHandTrackerService {
                 ? '#ef4444'
                 : '#38bdf8';
       ctx.strokeStyle = signColor;
-      ctx.lineWidth = 2;
+      ctx.lineWidth = 2.4;
       ctx.beginPath();
-      ctx.arc(ix, iy, hand.sign === 'point' || hand.isPinching ? 12 : 18, 0, Math.PI * 2);
+      ctx.arc(ix, iy, hand.sign === 'point' || hand.isPinching ? 13 : 19, 0, Math.PI * 2);
       ctx.stroke();
 
       // Crosshair lines around cursor
       ctx.beginPath();
-      ctx.moveTo(ix - 24, iy);
+      ctx.moveTo(ix - 26, iy);
       ctx.lineTo(ix - 10, iy);
       ctx.moveTo(ix + 10, iy);
-      ctx.lineTo(ix + 24, iy);
-      ctx.moveTo(ix, iy - 24);
+      ctx.lineTo(ix + 26, iy);
+      ctx.moveTo(ix, iy - 26);
       ctx.lineTo(ix, iy - 10);
       ctx.moveTo(ix, iy + 10);
-      ctx.lineTo(ix, iy + 24);
+      ctx.lineTo(ix, iy + 26);
       ctx.stroke();
 
       // Compact hand-sign tag above palm
@@ -421,25 +462,27 @@ export class TwoHandTrackerService {
       const py = hand.palmCenter.y * height;
       const badgeLabel =
         hand.sign === 'point'
-          ? 'POINT · DRAW'
+          ? 'POINT · SELECT'
           : hand.sign === 'pinch'
-            ? 'PINCH · MOVE'
+            ? this.activeHandModeLabel
+              ? `PINCH · ${this.activeHandModeLabel}`
+              : 'PINCH · MOVE / CROP'
             : hand.sign === 'peace'
               ? 'PEACE · REMOVE'
               : hand.sign === 'fist' || hand.sign === 'thumbs_down'
                 ? `DELETE ${Math.round(this.deleteHoldProgress * 100)}%`
-                : 'PALM · ROTATE';
+                : 'PALM · READY';
       ctx.save();
       ctx.font = 'bold 10px monospace';
-      const tw = ctx.measureText(badgeLabel).width + 10;
-      ctx.fillStyle = 'rgba(7, 14, 28, 0.85)';
-      ctx.fillRect(px - tw / 2, py - 42, tw, 16);
+      const tw = ctx.measureText(badgeLabel).width + 12;
+      ctx.fillStyle = 'rgba(7, 14, 28, 0.9)';
+      ctx.fillRect(px - tw / 2, py - 46, tw, 18);
       ctx.strokeStyle = signColor;
-      ctx.lineWidth = 1;
-      ctx.strokeRect(px - tw / 2, py - 42, tw, 16);
+      ctx.lineWidth = 1.2;
+      ctx.strokeRect(px - tw / 2, py - 46, tw, 18);
       ctx.fillStyle = signColor;
       ctx.textAlign = 'center';
-      ctx.fillText(badgeLabel, px, py - 30);
+      ctx.fillText(badgeLabel, px, py - 33);
 
       // Delete hold progress ring around palm
       if (this.deleteHoldProgress > 0.02 && (hand.sign === 'fist' || hand.sign === 'thumbs_down')) {
@@ -832,6 +875,9 @@ export class TwoHandTrackerService {
           this.sculptProgress = 0;
           this.callbacks.onTwoHandSculptComplete();
         }
+      } else if (bothPinching) {
+        this.callbacks.onTwoHandDrawUpdate?.(hands, now);
+        gestureLabel = '2-Hand Pinch · Scale Size (Spread / Shrink)';
       } else {
         const explodeLevel = mapTwoHandSpreadToExplode(twoHandDistance);
         this.callbacks.onTwoHandExplode(explodeLevel);
@@ -877,17 +923,27 @@ export class TwoHandTrackerService {
       } else if (h.isPinching) {
         this.resetDeleteHold();
         this.lastOrbitPalmPos = null;
-        gestureLabel = 'Pinch · Grab & Remove Part';
+        const wrist = h.landmarks[0];
+        const middleMcp = h.landmarks[9];
+        const palmDepth =
+          wrist && middleMcp
+            ? Math.hypot(middleMcp.x - wrist.x, middleMcp.y - wrist.y)
+            : 0.14;
+        gestureLabel = this.activeHandModeLabel
+          ? `Pinch · ${this.activeHandModeLabel}`
+          : 'Pinch · Grab & Move / Crop';
         if (!this.wasPinching) {
           this.wasPinching = true;
-          this.lastPinchPos = { x: h.indexTip.x, y: h.indexTip.y };
+          this.lastPinchPos = { x: h.indexTip.x, y: h.indexTip.y, depth: palmDepth };
           this.callbacks.onHandPinchStart(h.indexTip.x, h.indexTip.y);
         } else {
           const dx = (this.lastPinchPos.x - h.indexTip.x) * 4.5;
           const dy = (this.lastPinchPos.y - h.indexTip.y) * 3.5;
-          this.lastPinchPos = { x: h.indexTip.x, y: h.indexTip.y };
-          if (Math.abs(dx) > 0.002 || Math.abs(dy) > 0.002) {
-            this.callbacks.onHandPinchDrag(dx, dy);
+          // Pushing hand closer to webcam increases palmDepth => Forward (+Z)!
+          const dz = (palmDepth - this.lastPinchPos.depth) * 18;
+          this.lastPinchPos = { x: h.indexTip.x, y: h.indexTip.y, depth: palmDepth };
+          if (Math.abs(dx) > 0.0015 || Math.abs(dy) > 0.0015 || Math.abs(dz) > 0.02) {
+            this.callbacks.onHandPinchDrag(dx, dy, dz, h.indexTip.x, h.indexTip.y);
           }
         }
       } else {

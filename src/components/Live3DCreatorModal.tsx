@@ -18,6 +18,10 @@ import {
   type Live3DCreateResult,
 } from '../utils/live3dCreatorLogic';
 import { useDraggablePopup } from './useDraggablePopup';
+import {
+  acquireCameraStream,
+  releaseCameraStream,
+} from '../services/cameraAccessHub';
 
 interface Live3DCreatorModalProps {
   open: boolean;
@@ -49,10 +53,11 @@ export function Live3DCreatorModal({
   const [result, setResult] = useState<Live3DCreateResult | null>(null);
 
   const stopCameraStream = useCallback(() => {
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach((track) => track.stop());
-      streamRef.current = null;
+    streamRef.current = null;
+    if (videoRef.current) {
+      videoRef.current.srcObject = null;
     }
+    releaseCameraStream('live_3d_creator');
     setCameraReady(false);
   }, []);
 
@@ -67,27 +72,14 @@ export function Live3DCreatorModal({
     setCameraStatusMsg('Connecting live camera sensor...');
 
     const startCamera = async () => {
-      if (!navigator.mediaDevices?.getUserMedia) {
-        setCameraStatusMsg(
-          'Live camera unavailable in this browser — upload a photo or describe the object below.'
-        );
-        return;
-      }
       try {
-        let stream: MediaStream;
-        try {
-          stream = await navigator.mediaDevices.getUserMedia({
-            video: { facingMode, width: { ideal: 960 }, height: { ideal: 720 } },
-            audio: false,
-          });
-        } catch {
-          stream = await navigator.mediaDevices.getUserMedia({
-            video: { width: { ideal: 960 }, height: { ideal: 720 } },
-            audio: false,
-          });
-        }
+        const stream = await acquireCameraStream('live_3d_creator', {
+          facingMode,
+          width: 960,
+          height: 720,
+        });
         if (cancelled) {
-          stream.getTracks().forEach((t) => t.stop());
+          releaseCameraStream('live_3d_creator');
           return;
         }
         streamRef.current = stream;
@@ -97,10 +89,12 @@ export function Live3DCreatorModal({
         }
         setCameraReady(true);
         setCameraStatusMsg('Live camera active — hold any object in frame and capture.');
-      } catch {
-        setCameraStatusMsg(
-          'Camera permission blocked or no webcam detected — upload a photo or enter object details below.'
-        );
+      } catch (err) {
+        const msg =
+          err && typeof err === 'object' && 'message' in err
+            ? String((err as { message: string }).message)
+            : 'Camera permission blocked or no webcam detected — upload a photo or enter object details below.';
+        setCameraStatusMsg(msg);
       }
     };
 

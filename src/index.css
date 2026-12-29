@@ -97,9 +97,29 @@ input[type="range"].holo-range::-moz-range-thumb {
   animation: quickEditSwitchPop 280ms cubic-bezier(0.34, 1.38, 0.64, 1);
 }
 
+@keyframes quickEditSpringIn {
+  0% {
+    transform: translate3d(106%, 0, 0) scale(0.92);
+    opacity: 0;
+  }
+  58% {
+    transform: translate3d(-10px, 0, 0) scale(1.015);
+    opacity: 1;
+  }
+  80% {
+    transform: translate3d(3px, 0, 0) scale(0.996);
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 1;
+  }
+}
+
 .quick-edit-spring {
+  animation: quickEditSpringIn 460ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
   transition:
-    transform 420ms cubic-bezier(0.34, 1.32, 0.64, 1),
+    transform 420ms cubic-bezier(0.34, 1.48, 0.64, 1),
     opacity 240ms cubic-bezier(0.22, 1, 0.36, 1);
   will-change: transform, opacity;
 }

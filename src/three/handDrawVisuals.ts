@@ -37,6 +37,17 @@ import {
 import { bendPointByDegrees } from '../utils/electronicsLabLogic';
 import { buildRealEceComponentGroup, buildRealPcbBoardGroup } from './realPcbGeometry';
 import { attachProTopologyOverlay } from './proMeshBuilder';
+import {
+  buildDetailedCarTireGroup,
+  buildIronManMarkVIRig,
+  updateSkeletalRigsInGroup,
+} from './ironManRigBuilder';
+import {
+  buildPrecisionHouseGroup,
+  buildPrecisionLorryGroup,
+  buildPrecisionSportsCarGroup,
+  updatePrecisionAssembliesInGroup,
+} from './precisionVehiclesAndHouse';
 
 const _plane = new THREE.Plane();
 const _planeNormal = new THREE.Vector3();
@@ -2480,6 +2491,57 @@ export class HandDrawSceneManager {
           drawnId: obj.id,
         });
         container.add(extGroup);
+      } else if (
+        obj.archetype === 'iron_man' ||
+        /iron\s*man|mark\s*(vi|6)/i.test(obj.name)
+      ) {
+        const imGroup = buildIronManMarkVIRig({
+          drawnId: obj.id,
+          wireframe: Boolean(obj.wireframe),
+          isSelected,
+          showSkeleton: obj.showSkeleton,
+          rigAction: obj.rigAction ?? 'idle',
+        });
+        container.add(imGroup);
+      } else if (
+        obj.archetype === 'tire' ||
+        /(performance\s*)?car\s*t(i|y)re/i.test(obj.name)
+      ) {
+        const tireGroup = buildDetailedCarTireGroup({
+          drawnId: obj.id,
+          wireframe: Boolean(obj.wireframe),
+          isSelected,
+        });
+        container.add(tireGroup);
+      } else if (obj.archetype === 'car') {
+        const carGroup = buildPrecisionSportsCarGroup({
+          drawnId: obj.id,
+          color: obj.color,
+          wireframe: Boolean(obj.wireframe),
+          isSelected,
+          sharpEdges: obj.sharpEdges,
+        });
+        container.add(carGroup);
+      } else if (obj.archetype === 'lorry') {
+        const lorryGroup = buildPrecisionLorryGroup({
+          drawnId: obj.id,
+          color: obj.color,
+          wireframe: Boolean(obj.wireframe),
+          isSelected,
+          sharpEdges: obj.sharpEdges,
+        });
+        container.add(lorryGroup);
+      } else if (obj.archetype === 'house') {
+        const houseGroup = buildPrecisionHouseGroup({
+          drawnId: obj.id,
+          color: obj.color,
+          wireframe: Boolean(obj.wireframe),
+          isSelected,
+          hasInteriorFan: obj.hasInteriorFan,
+          roofSeparated: obj.roofSeparated,
+          sharpEdges: obj.sharpEdges,
+        });
+        container.add(houseGroup);
       } else {
         const primitiveGroup = buildPrimitiveMeshGroup({
           shape:
@@ -3006,6 +3068,34 @@ export class HandDrawSceneManager {
           mat.uniforms.uTime.value = this.shaderElapsedTime;
         }
       }
+
+      // Update articulated skeletal rigs (Iron Man Mark VI & humanoids)
+      updateSkeletalRigsInGroup(
+        this.objectsGroup,
+        (drawnId) => {
+          const found = this.lastSyncedObjects.find((o) => o.id === drawnId);
+          return found
+            ? { rigAction: found.rigAction, showSkeleton: found.showSkeleton }
+            : undefined;
+        },
+        this.shaderElapsedTime
+      );
+
+      // Update precision vehicle wheels, liftable house roof & interior ceiling fan
+      updatePrecisionAssembliesInGroup(
+        this.objectsGroup,
+        (drawnId) => {
+          const found = this.lastSyncedObjects.find((o) => o.id === drawnId);
+          return found
+            ? {
+                roofSeparated: found.roofSeparated,
+                fanSpinSpeed: found.fanSpinSpeed,
+                smartActionMode: found.smartAction?.mode,
+              }
+            : undefined;
+        },
+        this.shaderElapsedTime
+      );
     }
   }
 

@@ -1,0 +1,80 @@
+{
+  "entities": {
+    "CloudProjectTab": {
+      "title": "CloudProjectTab",
+      "description": "A single 3D studio project tab owned by an authenticated user.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the user who owns this project tab.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "description": "Display title of the project tab.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "modelId": {
+          "type": "string",
+          "description": "Preset or custom BlueprintModel ID active in this tab.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "modelName": {
+          "type": "string",
+          "description": "Display name of the active 3D BlueprintModel.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "orderIndex": {
+          "type": "number",
+          "description": "Tab ordering index from 0 to 1000."
+        },
+        "drawnObjects": {
+          "type": "array",
+          "description": "Compact list of up to 60 drawn/generated 3D objects without binary blobs."
+        },
+        "partOverrides": {
+          "type": "object",
+          "description": "Compact map of BlueprintModel part overrides."
+        },
+        "studioBackground": {
+          "type": "object",
+          "description": "Studio background configuration map for this tab."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the project tab was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the project tab was last saved."
+        }
+      },
+      "required": [
+        "ownerId",
+        "title",
+        "modelId",
+        "modelName",
+        "orderIndex",
+        "drawnObjects",
+        "partOverrides",
+        "studioBackground",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/projects/{projectId}": {
+      "schema": { "$ref": "#/entities/CloudProjectTab" },
+      "description": "Private user-owned 3D project tabs synced across refreshes and devices."
+    }
+  }
+}

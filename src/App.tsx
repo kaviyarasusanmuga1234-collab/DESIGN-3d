@@ -167,6 +167,51 @@ import { CanvaBottomBar } from './components/CanvaBottomBar';
 import { CanvaRulerGuidesOverlay } from './components/CanvaRulerGuidesOverlay';
 import { CanvaTextLayer } from './components/CanvaTextLayer';
 import { CanvaSidebar } from './components/CanvaSidebar';
+import { YoloTripoPipelineModal } from './components/YoloTripoPipelineModal';
+import { ReferenceVerifyModal } from './components/ReferenceVerifyModal';
+import { FloatingRigActionBar } from './components/FloatingRigActionBar';
+import { DustbinDropZone } from './components/DustbinDropZone';
+import { BlenderPipelineModal } from './components/BlenderPipelineModal';
+import { HandToolOverlayBar, type HandToolMode } from './components/HandToolOverlayBar';
+import {
+  acquireCameraStream,
+  forceStopAllCameras,
+  getCameraHubSnapshot,
+  getSharedCameraStream,
+  probeCameraPermission,
+  releaseCameraStream,
+  releaseOtherCameraOwners,
+  subscribeCameraHub,
+  type CameraHubSnapshot,
+} from './services/cameraAccessHub';
+import { useFirebase } from './firebase/FirebaseProvider';
+import {
+  deleteCloudProjectTab,
+  fetchUserCloudProjects,
+  saveCloudProjectTab,
+  signInWithGoogleCloud,
+  signOutFromCloud,
+} from './firebase/cloudProjectsService';
+import {
+  groundAndCenterAssembly,
+  snapPartsToConnectedAssembly,
+} from './utils/edgeContour3d';
+import {
+  buildTripoMultiPartDrawnObject,
+  computeArrowMovePosition,
+  createDetailedCarTireDrawnObject,
+  createHouseDrawnObject,
+  createIronManMarkVIDrawnObject,
+  createLorryDrawnObject,
+  createSportsCarDrawnObject,
+  createTextSquareDrawnObject,
+  isDrawnObjectRiggable,
+  parseQuickVoiceIntent,
+  splitMergedDrawnObject,
+  type HumanoidActionMode,
+  type ReferenceVerifyPayload,
+  type TripoAnalysisResult,
+} from './utils/rigAndPipelineLogic';
 import {
   DEFAULT_CANVA_IMAGE_GRADE,
   DEFAULT_CANVA_TEXT_STYLE,
@@ -284,6 +329,8 @@ import {
 } from './utils/pbrSurfaceTextureCatalog';
 import {
   buildLocalConversationalVoiceAnswer,
+  cancelAllBrowserSpeech,
+  isGeminiLiveVoiceActive,
   speakVoiceReply,
 } from './utils/voiceReplySpeaker';
 
@@ -531,11 +578,16 @@ function DesktopHoloLab() {
   >(() => {});
   const [drawnObjects, setDrawnObjects] = useState<DrawnObject3D[]>(() => {
     try {
-      return parseStoredDrawnObjects(window.localStorage.getItem(HAND_DRAW_STORAGE_KEY));
+      const parsed = parseStoredDrawnObjects(window.localStorage.getItem(HAND_DRAW_STORAGE_KEY));
+      if (parsed.length > 0) return parsed;
     } catch {
-      return [];
+      // fall through to default Iron Man Mark VI showcase
     }
+    return [createIronManMarkVIDrawnObject([0, 0.12, 0])];
   });
+  const [yoloTripoOpen, setYoloTripoOpen] = useState<boolean>(false);
+  const [refVerifyOpen, setRefVerifyOpen] = useState<boolean>(false);
+  const [refVerifyQuery, setRefVerifyQuery] = useState<string>('car tire');
   type CommonHistoryEntry =
     | { kind: 'drawn'; drawnObjects: DrawnObject3D[] }
     | { kind: 'overrides'; partOverrides: Record<string, PartOverride> };
@@ -647,6 +699,8 @@ function DesktopHoloLab() {
   const [lastSemanticMergeSummary, setLastSemanticMergeSummary] = useState<string | null>(null);
   const [selectedScreenBounds, setSelectedScreenBounds] =
     useState<SelectedObjectScreenBounds | null>(null);
+  const selectedScreenBoundsRef = useRef<SelectedObjectScreenBounds | null>(null);
+  selectedScreenBoundsRef.current = selectedScreenBounds;
   const [customComponentLibrary, setCustomComponentLibrary] = useState<OnlineEceComponentItem[]>(
     () => loadCustomComponentLibrary()
   );
@@ -702,6 +756,41 @@ function DesktopHoloLab() {
   gravityPhysicsRef.current = gravityPhysics;
   const coordGridVisibleRef = useRef<boolean>(coordGridVisible);
   coordGridVisibleRef.current = coordGridVisible;
+  const handleCreateProjectTabRef = useRef<() => void>(() => {});
+  const { user: cloudUser, authReady: cloudAuthReady } = useFirebase();
+  const [cloudSyncStatus, setCloudSyncStatus] = useState<
+    'idle' | 'loading' | 'saving' | 'saved' | 'error'
+  >('idle');
+  const cloudHydratedRef = useRef<boolean>(false);
+  const knownCloudIdsRef = useRef<Set<string>>(new Set());
+  const lastSavedCloudSigRef = useRef<string>('');
+  const cloudSaveTimerRef = useRef<number | null>(null);
+  const studioBackgroundRef = useRef<StudioBackgroundConfig>(studioBackground);
+  studioBackgroundRef.current = studioBackground;
+  const dustbinZoneRef = useRef<HTMLDivElement | null>(null);
+  const [dustbinHot, setDustbinHot] = useState<boolean>(false);
+  const dustbinHotRef = useRef<boolean>(false);
+  dustbinHotRef.current = dustbinHot;
+  const handleDeleteDrawnIdsRef = useRef<(ids: string[]) => void>(() => {});
+  const [handToolActive, setHandToolActive] = useState<boolean>(false);
+  const handToolActiveRef = useRef<boolean>(false);
+  handToolActiveRef.current = handToolActive;
+  const [handToolMode, setHandToolMode] = useState<HandToolMode>('move');
+  const handToolModeRef = useRef<HandToolMode>('move');
+  handToolModeRef.current = handToolMode;
+  const handEdgeGrabModeRef = useRef<boolean>(false);
+  const handAutoEnabledBgRef = useRef<boolean>(false);
+  const handCameraStartingRef = useRef<boolean>(false);
+  const [cameraHubSnapshot, setCameraHubSnapshot] = useState<CameraHubSnapshot>(() =>
+    getCameraHubSnapshot()
+  );
+  const [virtualHandMode, setVirtualHandMode] = useState<boolean>(false);
+  const virtualHandPosRef = useRef<{ x: number; y: number; down: boolean }>({
+    x: 0.5,
+    y: 0.55,
+    down: false,
+  });
+  const [blenderPipelineOpen, setBlenderPipelineOpen] = useState<boolean>(false);
 
   // Stable refs for callbacks inside Three.js, HandTracker, and WebSocket
   const activeModelRef = useRef(activeModel);
@@ -894,24 +983,18 @@ function DesktopHoloLab() {
     if (now - lastGestureSpokenAtRef.current < 400) return;
     lastGestureSpokenAtRef.current = now;
 
-    if (event === 'part_attached' || event === 'part_detached') {
-      voiceClientRef.current?.sendContextUpdate?.(
-        `Spatial interaction confirmation (${entry.english}): ${entry.tamil}`
-      );
+    // SINGLE VOICE RULE: Route exclusively to Gemini Live voice when connected (never double-speak!)
+    if (isGeminiLiveVoiceActive()) {
+      cancelAllBrowserSpeech();
+      if (event === 'part_attached' || event === 'part_detached') {
+        voiceClientRef.current?.sendContextUpdate?.(
+          `Confirm briefly in Tamil: ${entry.tamil}`
+        );
+      }
+      return;
     }
 
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      try {
-        window.speechSynthesis.cancel();
-        const utter = new SpeechSynthesisUtterance(entry.tamil);
-        utter.lang = 'ta-IN';
-        utter.rate = 1.05;
-        utter.pitch = 1.0;
-        window.speechSynthesis.speak(utter);
-      } catch {
-        // Speech synthesis unavailable in headless mode
-      }
-    }
+    speakVoiceReply(entry.tamil, { enabled: true });
   }, []);
 
   const handleToggleGestureVoiceFeedback = useCallback(() => {
@@ -1462,7 +1545,7 @@ function DesktopHoloLab() {
     axisSnapEnabled,
   ]);
 
-  // 3-Second Proximity Hold Auto-Merge Monitor for Drawn 3D Objects
+  // Proximity detector for manual Merge button ONLY (automatic 3-second auto-merge disabled!)
   useEffect(() => {
     if (drawnObjects.length < 2) {
       if (proximityMergeRef.current.phase !== 'idle') {
@@ -1474,49 +1557,41 @@ function DesktopHoloLab() {
 
     const tick = () => {
       const currentList = drawnObjectsRef.current;
-      const candidate = findClosestDrawnPairInProximity(currentList, 0.24);
-      const nextState = advanceProximityMergeTimer(
-        proximityMergeRef.current,
-        candidate,
-        Date.now(),
-        3000
-      );
+      const candidate = findClosestDrawnPairInProximity(currentList, 0.55);
+      const prev = proximityMergeRef.current;
 
-      if (nextState.phase === 'ready_to_merge' && nextState.idA && nextState.idB) {
-        const result = mergeTwoDrawnObjects(currentList, nextState.idA, nextState.idB, {
-          autoSnapFirst: true,
-          snapAxis: 'nearest',
-        });
-        proximityMergeRef.current = INITIAL_PROXIMITY_MERGE_STATE;
-        setProximityMerge(INITIAL_PROXIMITY_MERGE_STATE);
-        if (result) {
-          pushDrawnUndoSnapshot(currentList);
-          setDrawnObjects(result.nextObjects);
-          setSelectedDrawnIds([result.mergedObject.id]);
-          ambienceRef.current?.playActionTransition('assembly');
-          showNotice(
-            'info',
-            `Joined & merged "${nextState.nameA}" + "${nextState.nameB}" into "${result.mergedObject.name}".`
-          );
+      if (!candidate) {
+        if (prev.phase !== 'idle') {
+          proximityMergeRef.current = INITIAL_PROXIMITY_MERGE_STATE;
+          setProximityMerge(INITIAL_PROXIMITY_MERGE_STATE);
         }
         return;
       }
 
-      const prev = proximityMergeRef.current;
-      if (
-        prev.phase !== nextState.phase ||
-        prev.pairKey !== nextState.pairKey ||
-        Math.abs(prev.progress - nextState.progress) >= 0.02
-      ) {
+      if (prev.dismissedPairKey === candidate.pairKey) return;
+
+      if (prev.phase !== 'loading' || prev.pairKey !== candidate.pairKey) {
+        const nextState: ProximityMergeTimerState = {
+          phase: 'loading',
+          pairKey: candidate.pairKey,
+          idA: candidate.idA,
+          idB: candidate.idB,
+          nameA: candidate.nameA,
+          nameB: candidate.nameB,
+          startedAt: Date.now(),
+          progress: 0,
+          remainingSeconds: 0,
+          dismissedPairKey: null,
+        };
         proximityMergeRef.current = nextState;
         setProximityMerge(nextState);
       }
     };
 
     tick();
-    const timerId = window.setInterval(tick, 100);
+    const timerId = window.setInterval(tick, 220);
     return () => window.clearInterval(timerId);
-  }, [drawnObjects.length, pushDrawnUndoSnapshot, showNotice]);
+  }, [drawnObjects.length]);
 
   // Rebuild 3D geometry only when activeModel changes
   useEffect(() => {
@@ -2808,9 +2883,10 @@ function DesktopHoloLab() {
     setGallery((prev) => prev.filter((item) => item.id !== id));
   }, []);
 
-  // Two-Hand Camera Tracking toggle with full Move / Click / Pinch-Drag-Remove / Action gestures
+  // Two-Hand Camera Tracking toggle routed through the unified Camera Access Hub
   const handleToggleHandCamera = useCallback(async () => {
-    if (handCameraActive) {
+    if (handCameraStartingRef.current) return;
+    if (handCameraActive || handTrackerRef.current) {
       handTrackerRef.current?.stop();
       handTrackerRef.current = null;
       grabbedPartIdRef.current = null;
@@ -2821,8 +2897,8 @@ function DesktopHoloLab() {
     }
 
     if (!videoRef.current || !handOverlayCanvasRef.current) return;
-
-    showNotice('info', 'Starting hand camera...');
+    handCameraStartingRef.current = true;
+    showNotice('info', 'Connecting unified camera hub...');
 
     const tracker = new TwoHandTrackerService(
       videoRef.current,
@@ -2833,9 +2909,11 @@ function DesktopHoloLab() {
           engineRef.current?.updateHandGestures(snap);
         },
         onTwoHandExplode: (lvl) => {
+          if (!handToolActiveRef.current) return;
           handleExplodeChange(lvl);
         },
         onTwoHandSculptComplete: () => {
+          if (!handToolActiveRef.current) return;
           const nextPrompt =
             SCULPT_PROMPTS[sculptIndexRef.current % SCULPT_PROMPTS.length];
           sculptIndexRef.current += 1;
@@ -2843,11 +2921,26 @@ function DesktopHoloLab() {
           void handleGenerateObject(nextPrompt);
         },
         onHandHover: (nx, ny) => {
-          const px = nx * window.innerWidth;
+          // MediaPipe X is mirrored relative to the screen view so match visual skeleton (1 - nx)
+          const px = (1 - nx) * window.innerWidth;
           const py = ny * window.innerHeight;
+          const dustRect = dustbinZoneRef.current?.getBoundingClientRect();
+          const overDustbin = Boolean(
+            dustRect &&
+              px >= dustRect.left - 24 &&
+              px <= dustRect.right + 24 &&
+              py >= dustRect.top - 24 &&
+              py <= dustRect.bottom + 24
+          );
+          if (overDustbin !== dustbinHotRef.current) {
+            setDustbinHot(
+              overDustbin &&
+                Boolean(singleHandDraggedDrawnIdRef.current || grabbedPartIdRef.current)
+            );
+          }
           const el = document.elementFromPoint(px, py) as HTMLElement | null;
           const interactive = el?.closest(
-            'button, [role="tab"], [role="menuitem"], [role="menuitemcheckbox"], a, input, select'
+            'button, [role="button"], [role="tab"], [role="menuitem"], [role="menuitemcheckbox"], a, input, select'
           ) as HTMLElement | null;
           if (handHoveredUiElRef.current && handHoveredUiElRef.current !== interactive) {
             handHoveredUiElRef.current.style.outline = '';
@@ -2862,7 +2955,7 @@ function DesktopHoloLab() {
           }
         },
         onHandUiPinchAttempt: (nx, ny) => {
-          const px = nx * window.innerWidth;
+          const px = (1 - nx) * window.innerWidth;
           const py = ny * window.innerHeight;
           const el = document.elementFromPoint(px, py) as HTMLElement | null;
           const clickableBtn = el?.closest(
@@ -2880,11 +2973,12 @@ function DesktopHoloLab() {
           return false;
         },
         onHandOrbit: (deltaYaw, deltaPitch) => {
+          if (!handToolActiveRef.current) return;
           engineRef.current?.rotateCameraByHand(deltaYaw, deltaPitch);
         },
         onHandPinchStart: (nx, ny) => {
-          // 1. Hand-click any UI button directly under the user's hand pointer!
-          const px = nx * window.innerWidth;
+          // 1. Hand-click any UI button directly under the user's mirrored hand pointer
+          const px = (1 - nx) * window.innerWidth;
           const py = ny * window.innerHeight;
           const el = document.elementFromPoint(px, py) as HTMLElement | null;
           const clickableBtn = el?.closest(
@@ -2897,12 +2991,50 @@ function DesktopHoloLab() {
             return;
           }
 
-          // 2. Otherwise check if hand is touching a specific Drawn 3D object first (move ONLY touched object)
+          // Require Hand Tool button ON before hand tracking manipulates/moves/resizes 3D models
+          if (!handToolActiveRef.current) return;
+          handEdgeGrabModeRef.current = false;
+          const activeMode = handToolModeRef.current;
+
+          // Helper: check if mirrored pointer (px, py) is near any outer edge of the projected bounding box
+          const isNearObjectEdge = (): boolean => {
+            const bounds = selectedScreenBoundsRef.current;
+            if (!bounds || !bounds.visible || !bounds.corners?.length) return false;
+            const xs = bounds.corners.map((c) => c.x);
+            const ys = bounds.corners.map((c) => c.y);
+            const minX = Math.min(...xs);
+            const maxX = Math.max(...xs);
+            const minY = Math.min(...ys);
+            const maxY = Math.max(...ys);
+            const insidePadded =
+              px >= minX - 36 && px <= maxX + 36 && py >= minY - 36 && py <= maxY + 36;
+            if (!insidePadded) return false;
+            return (
+              Math.abs(px - minX) <= 32 ||
+              Math.abs(px - maxX) <= 32 ||
+              Math.abs(py - minY) <= 32 ||
+              Math.abs(py - maxY) <= 32
+            );
+          };
+
+          // 2. Check if hand is touching a specific Drawn 3D object first
           const pickedDrawn = engineRef.current?.pickDrawnObjectAtNormalized(nx, ny);
-          if (pickedDrawn) {
-            singleHandDraggedDrawnIdRef.current = pickedDrawn;
-            setSelectedDrawnIds([pickedDrawn]);
-            speakGestureFeedback('object_moved');
+          const fallbackSelectedId =
+            !pickedDrawn && activeMode !== 'move' && selectedDrawnIdsRef.current.length > 0
+              ? selectedDrawnIdsRef.current[0]
+              : null;
+          const targetDrawnId = pickedDrawn ?? fallbackSelectedId;
+          if (targetDrawnId) {
+            singleHandDraggedDrawnIdRef.current = targetDrawnId;
+            if (!selectedDrawnIdsRef.current.includes(targetDrawnId)) {
+              setSelectedDrawnIds([targetDrawnId]);
+            }
+            if (activeMode === 'crop' || (pickedDrawn && isNearObjectEdge())) {
+              handEdgeGrabModeRef.current = true;
+              speakGestureFeedback('object_scaled');
+            } else {
+              speakGestureFeedback('object_moved');
+            }
             return;
           }
 
@@ -2911,6 +3043,11 @@ function DesktopHoloLab() {
           if (pickedId) {
             grabbedPartIdRef.current = pickedId;
             setSelectedPartId(pickedId);
+            if (activeMode === 'crop' || isNearObjectEdge()) {
+              handEdgeGrabModeRef.current = true;
+              speakGestureFeedback('object_scaled');
+              return;
+            }
             ambienceRef.current?.playPartDetach(
               true,
               getPartIndex(pickedId),
@@ -2926,22 +3063,78 @@ function DesktopHoloLab() {
             speakGestureFeedback('part_detached');
           }
         },
-        onHandPinchDrag: (dx, dy) => {
+        onHandPinchDrag: (dx, dy, dz = 0, nx, ny) => {
+          if (!handToolActiveRef.current) return;
+          const activeMode = handToolModeRef.current;
+
+          if (activeMode === 'explode') {
+            handleExplodeChange(
+              Math.max(0, Math.min(1, explodeLevelRef.current + (dx + dy) * 0.6))
+            );
+            return;
+          }
+
           const drawnDraggedId = singleHandDraggedDrawnIdRef.current;
           if (drawnDraggedId) {
+            if (handEdgeGrabModeRef.current || activeMode === 'crop') {
+              // Edge-grab or Crop mode smoothly crops/resizes along pulled axes
+              setDrawnObjects((prev) => {
+                const target = prev.find((o) => o.id === drawnDraggedId);
+                if (!target) return prev;
+                const sx = Math.max(0.25, Math.min(3.5, target.scale[0] + dx * 2.8));
+                const sy = Math.max(0.25, Math.min(3.5, target.scale[1] + dy * 2.8));
+                const sz = Math.max(0.25, Math.min(3.5, target.scale[2] + dz * 0.4));
+                return updateDrawnObjectById(prev, drawnDraggedId, {
+                  scale: [sx, sy, sz],
+                });
+              });
+              return;
+            }
+
+            if (activeMode === 'layer') {
+              // Layer Z mode moves object Forward (+Z) / Backward (-Z)
+              setDrawnObjects((prev) => {
+                const target = prev.find((o) => o.id === drawnDraggedId);
+                if (!target) return prev;
+                const nextZ = Math.max(
+                  -3.5,
+                  Math.min(3.5, target.position[2] + dy * 2.2 + dz * 0.85)
+                );
+                return updateDrawnObjectById(prev, drawnDraggedId, {
+                  position: [target.position[0], target.position[1], nextZ],
+                });
+              });
+              return;
+            }
+
+            // Move mode: 1:1 tracking right under the pinching hand with push/pull Z-depth
+            const worldPt =
+              nx !== undefined && ny !== undefined
+                ? engineRef.current?.projectNormalizedToDrawPlane(nx, ny)
+                : null;
             setDrawnObjects((prev) => {
               const target = prev.find((o) => o.id === drawnDraggedId);
               if (!target) return prev;
+              const nextZ = Math.max(
+                -3.5,
+                Math.min(3.5, target.position[2] + dz * 0.35)
+              );
+              if (worldPt) {
+                return updateDrawnObjectById(prev, drawnDraggedId, {
+                  position: [worldPt[0], worldPt[1], nextZ],
+                });
+              }
               return updateDrawnObjectById(prev, drawnDraggedId, {
                 position: [
                   target.position[0] + dx * 2.2,
                   target.position[1] + dy * 2.2,
-                  target.position[2],
+                  nextZ,
                 ],
               });
             });
             return;
           }
+
           const grabbedId = grabbedPartIdRef.current;
           if (!grabbedId) return;
           if (Math.hypot(dx, dy) > 0.015) {
@@ -2951,18 +3144,63 @@ function DesktopHoloLab() {
             );
           }
           setPartOverrides((prev) => {
-            const cur = prev[grabbedId]?.customOffset ?? [0, 0, 0];
+            const existing = prev[grabbedId];
+            if (handEdgeGrabModeRef.current || activeMode === 'crop') {
+              const curScale = existing?.scaleMultiplier ?? [1, 1, 1];
+              return {
+                ...prev,
+                [grabbedId]: {
+                  ...existing,
+                  scaleMultiplier: [
+                    Math.max(0.25, Math.min(3.5, curScale[0] + dx * 1.4)),
+                    Math.max(0.25, Math.min(3.5, curScale[1] + dy * 1.4)),
+                    Math.max(0.25, Math.min(3.5, curScale[2] + dz * 0.3)),
+                  ],
+                },
+              };
+            }
+            const cur = existing?.customOffset ?? [0, 0, 0];
+            if (activeMode === 'layer') {
+              return {
+                ...prev,
+                [grabbedId]: {
+                  ...existing,
+                  removed: true,
+                  customOffset: [
+                    cur[0],
+                    cur[1],
+                    Math.max(-3.5, Math.min(3.5, cur[2] + dy * 1.8 + dz * 0.7)),
+                  ],
+                },
+              };
+            }
             return {
               ...prev,
               [grabbedId]: {
-                ...prev[grabbedId],
+                ...existing,
                 removed: true,
-                customOffset: [cur[0] + dx, cur[1] + dy, cur[2]],
+                customOffset: [cur[0] + dx, cur[1] + dy, cur[2] + dz * 0.3],
               },
             };
           });
         },
         onHandPinchEnd: () => {
+          const draggedDrawnId = singleHandDraggedDrawnIdRef.current;
+          const grabbedPart = grabbedPartIdRef.current;
+          if (dustbinHotRef.current) {
+            if (draggedDrawnId) {
+              handleDeleteDrawnIdsRef.current([draggedDrawnId]);
+              speakGestureFeedback('part_detached');
+            } else if (grabbedPart) {
+              setPartOverrides((prev) => ({
+                ...prev,
+                [grabbedPart]: { ...prev[grabbedPart], removed: true },
+              }));
+              speakGestureFeedback('part_detached');
+            }
+          }
+          setDustbinHot(false);
+          handEdgeGrabModeRef.current = false;
           grabbedPartIdRef.current = null;
           singleHandDraggedDrawnIdRef.current = null;
         },
@@ -3051,6 +3289,7 @@ function DesktopHoloLab() {
           engineRef.current?.handleDualHandDrawEnd();
         },
         onTwoHandDrawUpdate: (hands) => {
+          if (!handToolActiveRef.current) return;
           const ev = evaluateTwoHandJoinGesture(hands);
           setTwoHandJoinProgress(ev.joinProgress);
 
@@ -3157,8 +3396,12 @@ function DesktopHoloLab() {
           });
         },
         onError: (msg) => {
-          showNotice('error', msg);
           setHandCameraActive(false);
+          handTrackerRef.current = null;
+          // Show inline unified banner inside Hand Tool HUD instead of scary red Access Denied toast
+          if (!handToolActiveRef.current) {
+            showNotice('info', msg);
+          }
         },
       }
     );
@@ -3167,16 +3410,35 @@ function DesktopHoloLab() {
     tracker.setSculptMode(sculptMode);
     tracker.setGravityPhysicsMode(gravityPhysics);
     tracker.setDrawMode(handDrawOpenRef.current && handDrawTrackingActiveRef.current);
+    tracker.setActiveHandModeLabel(
+      handToolActiveRef.current ? handToolModeRef.current.toUpperCase() : null
+    );
     handTrackerRef.current = tracker;
-    const ok = await tracker.start();
-    if (ok) {
-      setHandCameraActive(true);
-      const stream = tracker.getStream();
-      if (liveCameraBgRef.current && liveBgVideoRef.current && stream) {
-        liveBgVideoRef.current.srcObject = stream;
-        void liveBgVideoRef.current.play().catch(() => {});
+    try {
+      const ok = await tracker.start();
+      if (ok) {
+        setVirtualHandMode(false);
+        setHandCameraActive(true);
+        const stream = tracker.getStream();
+        if (liveCameraBgRef.current && liveBgVideoRef.current && stream) {
+          liveBgVideoRef.current.srcObject = stream;
+          void liveBgVideoRef.current.play().catch(() => {});
+        }
+        showNotice('info', 'Hand tracking active in live camera background.');
+      } else {
+        handTrackerRef.current = null;
+        if (handAutoEnabledBgRef.current) {
+          handAutoEnabledBgRef.current = false;
+          setLiveCameraBg(false);
+          liveCameraBgRef.current = false;
+          engineRef.current?.setLiveCameraBackground(false);
+          if (studioBackgroundRef.current.preset === 'live_camera') {
+            setStudioBackground(getStudioBackgroundPreset('stark_lab'));
+          }
+        }
       }
-      showNotice('info', 'Hand tracking active.');
+    } finally {
+      handCameraStartingRef.current = false;
     }
   }, [
     handCameraActive,
@@ -3199,77 +3461,407 @@ function DesktopHoloLab() {
   }, [gravityPhysics]);
 
   useEffect(() => {
+    handTrackerRef.current?.setActiveHandModeLabel(
+      handToolActive ? handToolMode.toUpperCase() : null
+    );
+  }, [handToolActive, handToolMode]);
+
+  const handleHandLayerStep = useCallback(
+    (dir: 'forward' | 'backward') => {
+      const selDrawnId = selectedDrawnIdsRef.current[0];
+      const deltaZ = dir === 'forward' ? 0.35 : -0.35;
+      if (selDrawnId) {
+        setDrawnObjects((prev) => {
+          const idx = prev.findIndex((o) => o.id === selDrawnId);
+          if (idx === -1) return prev;
+          const target = prev[idx];
+          const nextZ = Math.max(-3.5, Math.min(3.5, target.position[2] + deltaZ));
+          const updated: DrawnObject3D = {
+            ...target,
+            position: [target.position[0], target.position[1], nextZ],
+          };
+          const arr = [...prev];
+          arr.splice(idx, 1);
+          const nextIdx =
+            dir === 'forward'
+              ? Math.min(arr.length, idx + 1)
+              : Math.max(0, idx - 1);
+          arr.splice(nextIdx, 0, updated);
+          return arr;
+        });
+        showNotice(
+          'info',
+          dir === 'forward' ? 'Moved Forward (+Z layer).' : 'Moved Backward (-Z layer).'
+        );
+        return;
+      }
+      const partId = selectedPartIdRef.current;
+      if (partId) {
+        setPartOverrides((prev) => {
+          const cur = prev[partId]?.customOffset ?? [0, 0, 0];
+          const nextZ = Math.max(-3.5, Math.min(3.5, cur[2] + deltaZ));
+          return {
+            ...prev,
+            [partId]: {
+              ...prev[partId],
+              customOffset: [cur[0], cur[1], nextZ],
+            },
+          };
+        });
+        showNotice(
+          'info',
+          dir === 'forward' ? 'Part Moved Forward (+Z).' : 'Part Moved Backward (-Z).'
+        );
+      } else {
+        showNotice('info', 'Select an object first to move its layer Forward or Backward.');
+      }
+    },
+    [showNotice]
+  );
+
+  const handleHandScaleStep = useCallback(
+    (dir: 'up' | 'down') => {
+      const mult = dir === 'up' ? 1.15 : 0.87;
+      const selDrawnId = selectedDrawnIdsRef.current[0];
+      if (selDrawnId) {
+        setDrawnObjects((prev) => {
+          const target = prev.find((o) => o.id === selDrawnId);
+          if (!target) return prev;
+          const nextUniform = Math.max(
+            0.25,
+            Math.min(4.0, (target.uniformScale ?? 1) * mult)
+          );
+          return updateDrawnObjectById(prev, selDrawnId, {
+            uniformScale: nextUniform,
+          });
+        });
+        showNotice(
+          'info',
+          dir === 'up' ? 'Increased object size.' : 'Decreased object size.'
+        );
+        return;
+      }
+      const partId = selectedPartIdRef.current;
+      if (partId) {
+        setPartOverrides((prev) => {
+          const cur = prev[partId]?.scaleMultiplier ?? [1, 1, 1];
+          return {
+            ...prev,
+            [partId]: {
+              ...prev[partId],
+              scaleMultiplier: [
+                Math.max(0.25, Math.min(4.0, cur[0] * mult)),
+                Math.max(0.25, Math.min(4.0, cur[1] * mult)),
+                Math.max(0.25, Math.min(4.0, cur[2] * mult)),
+              ],
+            },
+          };
+        });
+        showNotice(
+          'info',
+          dir === 'up' ? 'Increased part size.' : 'Decreased part size.'
+        );
+      } else {
+        engineRef.current?.nudgeActiveModelTransform({
+          scaleDelta: dir === 'up' ? 0.14 : -0.14,
+        });
+        showNotice(
+          'info',
+          dir === 'up' ? 'Increased model size.' : 'Decreased model size.'
+        );
+      }
+    },
+    [showNotice]
+  );
+
+  useEffect(() => {
     handTrackerRef.current?.setDrawMode(handDrawOpen && handDrawTrackingActive);
   }, [handDrawOpen, handDrawTrackingActive]);
 
-  // Live Background Camera AR Mode (Hides all lab surfaces so only 3D objects float over live camera)
+  useEffect(() => {
+    const unsub = subscribeCameraHub((snap) => setCameraHubSnapshot(snap));
+    void probeCameraPermission();
+    return unsub;
+  }, []);
+
+  // Optional Virtual Mouse Hand Skeleton renderer so Hand Tool works even when camera permission is blocked
+  useEffect(() => {
+    if (!handToolActive || !virtualHandMode) return;
+    const canvas = handOverlayCanvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const drawVirtualHand = (cx: number, cy: number, pinching: boolean) => {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      if (canvas.width !== Math.floor(w * dpr) || canvas.height !== Math.floor(h * dpr)) {
+        canvas.width = Math.floor(w * dpr);
+        canvas.height = Math.floor(h * dpr);
+      }
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, w, h);
+
+      const palmX = cx * w;
+      const palmY = cy * h + 46;
+      const s = 1;
+      const pts: Array<[number, number]> = [
+        [palmX, palmY + 26 * s], // 0 wrist
+        [palmX - 24 * s, palmY + 12 * s], [palmX - 38 * s, palmY - 8 * s], [palmX - 42 * s, palmY - 26 * s], [pinching ? cx * w - 4 : palmX - 30 * s, pinching ? cy * h + 4 : palmY - 40 * s], // thumb 1..4
+        [palmX - 20 * s, palmY - 12 * s], [palmX - 18 * s, palmY - 34 * s], [palmX - 12 * s, palmY - 48 * s], [cx * w, cy * h], // index 5..8
+        [palmX - 2 * s, palmY - 16 * s], [palmX - 2 * s, palmY - 42 * s], [palmX - 2 * s, palmY - 62 * s], [palmX - 2 * s, palmY - 78 * s], // middle 9..12
+        [palmX + 16 * s, palmY - 12 * s], [palmX + 18 * s, palmY - 38 * s], [palmX + 20 * s, palmY - 56 * s], [palmX + 22 * s, palmY - 70 * s], // ring 13..16
+        [palmX + 30 * s, palmY - 4 * s], [palmX + 36 * s, palmY - 24 * s], [palmX + 40 * s, palmY - 40 * s], [palmX + 44 * s, palmY - 52 * s], // pinky 17..20
+      ];
+      const bones: Array<[number, number]> = [
+        [0, 1], [1, 2], [2, 3], [3, 4],
+        [0, 5], [5, 6], [6, 7], [7, 8],
+        [5, 9], [9, 10], [10, 11], [11, 12],
+        [9, 13], [13, 14], [14, 15], [15, 16],
+        [13, 17], [17, 18], [18, 19], [19, 20],
+        [0, 17],
+      ];
+      ctx.save();
+      ctx.fillStyle = pinching ? 'rgba(16, 185, 129, 0.22)' : 'rgba(56, 189, 248, 0.16)';
+      ctx.beginPath();
+      [0, 1, 5, 9, 13, 17].forEach((idx, i) => {
+        if (i === 0) ctx.moveTo(pts[idx][0], pts[idx][1]);
+        else ctx.lineTo(pts[idx][0], pts[idx][1]);
+      });
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.strokeStyle = pinching ? 'rgba(52, 211, 153, 0.45)' : 'rgba(34, 211, 238, 0.4)';
+      ctx.lineWidth = 6;
+      ctx.lineCap = 'round';
+      for (const [a, b] of bones) {
+        ctx.beginPath();
+        ctx.moveTo(pts[a][0], pts[a][1]);
+        ctx.lineTo(pts[b][0], pts[b][1]);
+        ctx.stroke();
+      }
+      ctx.strokeStyle = pinching ? '#6ee7b7' : '#38bdf8';
+      ctx.lineWidth = 2.2;
+      for (const [a, b] of bones) {
+        ctx.beginPath();
+        ctx.moveTo(pts[a][0], pts[a][1]);
+        ctx.lineTo(pts[b][0], pts[b][1]);
+        ctx.stroke();
+      }
+      pts.forEach(([x, y], i) => {
+        ctx.beginPath();
+        ctx.arc(x, y, i === 0 ? 6 : i % 4 === 0 ? 5 : 3.5, 0, Math.PI * 2);
+        ctx.fillStyle = i === 0 ? '#3b82f6' : i % 4 === 0 ? (pinching ? '#34d399' : '#fbbf24') : '#e0f2fe';
+        ctx.fill();
+      });
+      ctx.strokeStyle = pinching ? '#34d399' : '#22d3ee';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(cx * w, cy * h, pinching ? 13 : 10, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(10, 16, 28, 0.85)';
+      ctx.fillRect(palmX - 52, palmY - 104, 104, 20);
+      ctx.fillStyle = pinching ? '#6ee7b7' : '#7dd3fc';
+      ctx.font = 'bold 10px ui-monospace, monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText(`MOUSE · ${handToolModeRef.current.toUpperCase()}`, palmX, palmY - 90);
+      ctx.restore();
+    };
+
+    const onMove = (e: PointerEvent) => {
+      const nx = e.clientX / Math.max(1, window.innerWidth);
+      const ny = e.clientY / Math.max(1, window.innerHeight);
+      const prev = virtualHandPosRef.current;
+      const dx = (nx - prev.x) * 4.5;
+      const dy = (prev.y - ny) * 3.5;
+      virtualHandPosRef.current = { ...prev, x: nx, y: ny };
+      drawVirtualHand(nx, ny, prev.down);
+
+      if (prev.down && selectedDrawnIdsRef.current[0]) {
+        const targetId = selectedDrawnIdsRef.current[0];
+        const activeMode = handToolModeRef.current;
+        if (activeMode === 'crop') {
+          setDrawnObjects((list) => {
+            const obj = list.find((o) => o.id === targetId);
+            if (!obj) return list;
+            return updateDrawnObjectById(list, targetId, {
+              scale: [
+                Math.max(0.25, Math.min(3.5, obj.scale[0] + dx * 0.65)),
+                Math.max(0.25, Math.min(3.5, obj.scale[1] + dy * 0.65)),
+                obj.scale[2],
+              ],
+            });
+          });
+        } else if (activeMode === 'layer') {
+          setDrawnObjects((list) => {
+            const obj = list.find((o) => o.id === targetId);
+            if (!obj) return list;
+            return updateDrawnObjectById(list, targetId, {
+              position: [
+                obj.position[0],
+                obj.position[1],
+                Math.max(-3.5, Math.min(3.5, obj.position[2] + dy * 0.6)),
+              ],
+            });
+          });
+        } else if (activeMode === 'explode') {
+          handleExplodeChange(Math.max(0, Math.min(1, explodeLevelRef.current + (dx + dy) * 0.12)));
+        } else {
+          const wp = engineRef.current?.projectNormalizedToDrawPlane(1 - nx, ny);
+          if (wp) {
+            setDrawnObjects((list) => {
+              const obj = list.find((o) => o.id === targetId);
+              if (!obj) return list;
+              return updateDrawnObjectById(list, targetId, {
+                position: [wp[0], wp[1], obj.position[2]],
+              });
+            });
+          }
+        }
+      }
+    };
+    const onDown = (e: PointerEvent) => {
+      if ((e.target as HTMLElement | null)?.closest('button, [role="dialog"], input, select')) return;
+      const nx = e.clientX / Math.max(1, window.innerWidth);
+      const ny = e.clientY / Math.max(1, window.innerHeight);
+      virtualHandPosRef.current = { x: nx, y: ny, down: true };
+      const picked = engineRef.current?.pickDrawnObjectAtNormalized(1 - nx, ny);
+      if (picked && !selectedDrawnIdsRef.current.includes(picked)) {
+        setSelectedDrawnIds([picked]);
+      }
+      drawVirtualHand(nx, ny, true);
+    };
+    const onUp = () => {
+      virtualHandPosRef.current.down = false;
+      drawVirtualHand(virtualHandPosRef.current.x, virtualHandPosRef.current.y, false);
+    };
+
+    drawVirtualHand(virtualHandPosRef.current.x, virtualHandPosRef.current.y, false);
+    window.addEventListener('pointermove', onMove, { passive: true });
+    window.addEventListener('pointerdown', onDown, { passive: true });
+    window.addEventListener('pointerup', onUp, { passive: true });
+    return () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerdown', onDown);
+      window.removeEventListener('pointerup', onUp);
+      ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+    };
+  }, [handToolActive, virtualHandMode, handleExplodeChange]);
+
+  // Live Background Camera AR Mode routed through the unified Camera Access Hub
   const stopLiveBgOwnStream = useCallback(() => {
-    if (liveBgStreamRef.current) {
-      liveBgStreamRef.current.getTracks().forEach((t) => t.stop());
-      liveBgStreamRef.current = null;
-    }
+    liveBgStreamRef.current = null;
     if (liveBgVideoRef.current) {
       liveBgVideoRef.current.srcObject = null;
     }
+    releaseCameraStream('live_bg');
   }, []);
 
   const handleToggleLiveCameraBg = useCallback(
-    async (forceState?: boolean) => {
+    async (forceState?: boolean, options?: { keepHandTool?: boolean }) => {
       const next = forceState !== undefined ? forceState : !liveCameraBgRef.current;
+      const keepHandTool = Boolean(options?.keepHandTool);
       setLiveCameraBg(next);
       liveCameraBgRef.current = next;
       engineRef.current?.setLiveCameraBackground(next);
 
       if (!next) {
         stopLiveBgOwnStream();
-        showNotice('info', 'Live Background Camera off — Lab Workbench restored.');
+        if (!keepHandTool) {
+          setHandToolActive(false);
+          handToolActiveRef.current = false;
+          setVirtualHandMode(false);
+          handAutoEnabledBgRef.current = false;
+          if (handTrackerRef.current) {
+            handTrackerRef.current.stop();
+            handTrackerRef.current = null;
+            grabbedPartIdRef.current = null;
+            engineRef.current?.updateHandGestures(null);
+            setGestureSnapshot(null);
+            setHandCameraActive(false);
+          }
+          forceStopAllCameras();
+          if (studioBackgroundRef.current.preset === 'live_camera') {
+            setStudioBackground(getStudioBackgroundPreset('stark_lab'));
+          }
+          showNotice('info', 'Live Camera & Hand Tracking off — Lab Workbench restored.');
+        } else {
+          if (studioBackgroundRef.current.preset === 'live_camera') {
+            setStudioBackground(getStudioBackgroundPreset('stark_lab'));
+          }
+          showNotice('info', 'Background camera hidden — Hand Tracking stays active.');
+        }
         return;
       }
 
-      // Reuse active hand-tracking camera stream if available; otherwise open dedicated camera feed
-      const existingStream = handTrackerRef.current?.getStream();
+      // Close any other background camera tools/modals so ONLY Live Camera + Hand Tracking runs
+      setCameraScannerOpen(false);
+      setLive3DCreatorOpen(false);
+      releaseOtherCameraOwners(['hand_tracker', 'live_bg']);
+
+      // Automatically activate Hand Tracking Tool whenever Live Camera background is enabled
+      setHandToolActive(true);
+      handToolActiveRef.current = true;
+      handAutoEnabledBgRef.current = true;
+
+      const existingStream = getSharedCameraStream() ?? handTrackerRef.current?.getStream();
+      if (existingStream && liveBgVideoRef.current) {
+        liveBgVideoRef.current.srcObject = existingStream;
+        void liveBgVideoRef.current.play().catch(() => {});
+      }
+
+      // Start the unified Hand Tracker (which acquires ONE shared webcam stream for BOTH background & hand tracking)
+      if (!handTrackerRef.current && !handCameraStartingRef.current) {
+        await handleToggleHandCamera();
+        if (handTrackerRef.current) {
+          showNotice(
+            'info',
+            'Live Camera + Hand Tracking active — pinch to move, crop edges, or layer Forward/Backward.'
+          );
+        }
+        return;
+      }
+
       if (existingStream) {
+        try {
+          await acquireCameraStream('live_bg', { facingMode: 'user' });
+        } catch {
+          // reuse already-live handle
+        }
         if (liveBgVideoRef.current) {
           liveBgVideoRef.current.srcObject = existingStream;
           void liveBgVideoRef.current.play().catch(() => {});
         }
-        showNotice(
-          'info',
-          'Live Background Camera active — all surfaces hidden, only 3D objects float over live view.'
-        );
+        showNotice('info', 'Live Camera + Hand Tracking active.');
         return;
       }
 
-      if (navigator.mediaDevices?.getUserMedia) {
-        try {
-          const stream = await navigator.mediaDevices.getUserMedia({
-            video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } },
-            audio: false,
-          });
-          if (!liveCameraBgRef.current) {
-            stream.getTracks().forEach((t) => t.stop());
-            return;
-          }
-          liveBgStreamRef.current = stream;
-          if (liveBgVideoRef.current) {
-            liveBgVideoRef.current.srcObject = stream;
-            await liveBgVideoRef.current.play().catch(() => {});
-          }
-          showNotice(
-            'info',
-            'Live Background Camera active — all surfaces hidden, only 3D objects float over live view.'
-          );
-        } catch {
-          showNotice(
-            'info',
-            'Live AR passthrough active (all lab surfaces hidden; allow camera access to display live video feed).'
-          );
+      try {
+        const stream = await acquireCameraStream('live_bg', {
+          facingMode: 'user',
+          width: 1280,
+          height: 720,
+        });
+        if (!liveCameraBgRef.current) {
+          releaseCameraStream('live_bg');
+          return;
         }
-      } else {
-        showNotice('info', 'Live AR passthrough active — all lab surfaces hidden.');
+        liveBgStreamRef.current = stream;
+        if (liveBgVideoRef.current) {
+          liveBgVideoRef.current.srcObject = stream;
+          await liveBgVideoRef.current.play().catch(() => {});
+        }
+        showNotice('info', 'Live Camera + Hand Tracking active.');
+      } catch (err) {
+        const msg =
+          err && typeof err === 'object' && 'message' in err
+            ? String((err as { message: string }).message)
+            : 'Live AR passthrough active — allow camera access to display live video.';
+        showNotice('info', msg);
       }
     },
-    [stopLiveBgOwnStream, showNotice]
+    [stopLiveBgOwnStream, handleToggleHandCamera, showNotice]
   );
 
   // Hand Draw 3D Studio Handlers
@@ -3788,6 +4380,528 @@ function DesktopHoloLab() {
     showNotice('info', `Matched & merged into "${result.mergedObject.name}".`);
   }, [resolveMatchPairIds, pushDrawnUndoSnapshot, showNotice, speakGestureFeedback]);
 
+  const handleSplitMergedObject = useCallback(
+    (mergedId: string) => {
+      const prevList = drawnObjectsRef.current;
+      const result = splitMergedDrawnObject(prevList, mergedId);
+      if (!result) {
+        showNotice('info', 'This object is not merged — select a merged group to split.');
+        return;
+      }
+      pushDrawnUndoSnapshot(prevList);
+      setDrawnObjects(result.nextObjects);
+      setSelectedDrawnIds(result.restoredIds);
+      ambienceRef.current?.playPartDetach(false, 0, result.nextObjects.length);
+      showNotice('info', `Split merged object back into ${result.restoredIds.length} separate parts.`);
+    },
+    [pushDrawnUndoSnapshot, showNotice]
+  );
+
+  const handleResetFrameView = useCallback(() => {
+    engineRef.current?.resetCamera();
+    showNotice('info', 'Frame reset directly to front center view.');
+  }, [showNotice]);
+
+  const handleChangeRigAction = useCallback(
+    (id: string, action: HumanoidActionMode) => {
+      setDrawnObjects((prev) =>
+        prev.map((o) => (o.id === id ? { ...o, rigAction: action } : o))
+      );
+      showNotice('info', `Skeleton animation set to "${action.toUpperCase()}".`);
+    },
+    [showNotice]
+  );
+
+  const handleToggleShowSkeleton = useCallback((id: string) => {
+    setDrawnObjects((prev) =>
+      prev.map((o) => (o.id === id ? { ...o, showSkeleton: !o.showSkeleton } : o))
+    );
+  }, []);
+
+  const clearDefaultSmartphoneIfActive = useCallback(() => {
+    if (activeModelRef.current.id === 'smartphone' || activeModelRef.current.id === 'flagship_smartphone') {
+      const blank = createEmptyWorkspaceBlueprintModel();
+      activeModelRef.current = blank;
+      setActiveModel(blank);
+      setPartOverrides({});
+      setSelectedPartId(null);
+    }
+  }, [setSelectedPartId]);
+
+  const handleSpawnIronManMarkVI = useCallback(() => {
+    clearDefaultSmartphoneIfActive();
+    const prevList = drawnObjectsRef.current;
+    const im = createIronManMarkVIDrawnObject(computeUniqueSpawnPosition(prevList.length));
+    pushDrawnUndoSnapshot(prevList);
+    setDrawnObjects([...prevList, im]);
+    setSelectedDrawnIds([im.id]);
+    engineRef.current?.resetCamera();
+    showNotice('info', 'Spawned Iron Man Mark VI with articulated skeletal rig.');
+  }, [clearDefaultSmartphoneIfActive, pushDrawnUndoSnapshot, showNotice]);
+
+  const handleSpawnFromYoloTripo = useCallback(
+    (analysis: TripoAnalysisResult, enableAutoRig: boolean) => {
+      clearDefaultSmartphoneIfActive();
+      const prevList = drawnObjectsRef.current;
+      const spawnPos: Vec3Tuple =
+        analysis.archetype === 'iron_man'
+          ? [0, 0.12, 0]
+          : computeUniqueSpawnPosition(prevList.length);
+      const created = buildTripoMultiPartDrawnObject(analysis, spawnPos, enableAutoRig);
+      pushDrawnUndoSnapshot(prevList);
+      setDrawnObjects([...prevList, created]);
+      setSelectedDrawnIds([created.id]);
+      const partCount = created.children?.length ?? analysis.detections.length;
+      showNotice(
+        'info',
+        `Tripo assembled multi-part "${created.name}" (${partCount} parts — right-click to Split).`
+      );
+    },
+    [clearDefaultSmartphoneIfActive, pushDrawnUndoSnapshot, showNotice]
+  );
+
+  const handleSpawnFromReferenceVerify = useCallback(
+    (payload: ReferenceVerifyPayload) => {
+      clearDefaultSmartphoneIfActive();
+      const prevList = drawnObjectsRef.current;
+      let created: DrawnObject3D;
+      if (payload.recommendedArchetype === 'iron_man') {
+        created = createIronManMarkVIDrawnObject([0, 0.12, 0]);
+      } else if (
+        payload.recommendedArchetype === 'tire' &&
+        (!payload.parts3d || payload.parts3d.length < 4)
+      ) {
+        created = createDetailedCarTireDrawnObject(computeUniqueSpawnPosition(prevList.length));
+      } else if (Array.isArray(payload.parts3d) && payload.parts3d.length >= 2) {
+        created = buildTripoMultiPartDrawnObject(
+          {
+            objectName: payload.name || payload.query,
+            archetype: payload.recommendedArchetype,
+            riggable: payload.recommendedArchetype === 'humanoid',
+            summary: payload.summary,
+            colors: payload.colors,
+            detections: [],
+            parts: payload.parts3d,
+          },
+          computeUniqueSpawnPosition(prevList.length),
+          payload.recommendedArchetype === 'humanoid'
+        );
+        created.sources = payload.sources.map((s) => ({ title: s.title, uri: s.url }));
+      } else {
+        created = {
+          id: `ref-${Date.now().toString(36)}`,
+          name: payload.name || payload.query,
+          shape: payload.recommendedArchetype === 'humanoid' ? 'capsule' : 'cylinder',
+          position: computeUniqueSpawnPosition(prevList.length),
+          rotation: [0, 0, 0],
+          scale: [1, 1, 1],
+          uniformScale: 1,
+          color: payload.colors[0] || '#38bdf8',
+          finish: 'metallic',
+          archetype: payload.recommendedArchetype,
+          sources: payload.sources.map((s) => ({ title: s.title, uri: s.url })),
+          createdAt: Date.now(),
+        };
+      }
+      pushDrawnUndoSnapshot(prevList);
+      setDrawnObjects([...prevList, created]);
+      setSelectedDrawnIds([created.id]);
+      const partCount = created.children?.length ?? 1;
+      showNotice(
+        'info',
+        `Verified & spawned "${created.name}" (${partCount} 3D part${partCount === 1 ? '' : 's'}).`
+      );
+    },
+    [clearDefaultSmartphoneIfActive, pushDrawnUndoSnapshot, showNotice]
+  );
+
+  const handleSpawnPrecisionCar = useCallback(() => {
+    clearDefaultSmartphoneIfActive();
+    const prevList = drawnObjectsRef.current;
+    const car = createSportsCarDrawnObject(computeUniqueSpawnPosition(prevList.length));
+    pushDrawnUndoSnapshot(prevList);
+    setDrawnObjects([...prevList, car]);
+    setSelectedDrawnIds([car.id]);
+    showNotice('info', 'Spawned sharp-edged Connected Sports Car.');
+  }, [clearDefaultSmartphoneIfActive, pushDrawnUndoSnapshot, showNotice]);
+
+  const handleSpawnPrecisionLorry = useCallback(() => {
+    clearDefaultSmartphoneIfActive();
+    const prevList = drawnObjectsRef.current;
+    const lorry = createLorryDrawnObject(computeUniqueSpawnPosition(prevList.length));
+    pushDrawnUndoSnapshot(prevList);
+    setDrawnObjects([...prevList, lorry]);
+    setSelectedDrawnIds([lorry.id]);
+    showNotice('info', 'Spawned 6-Wheel Heavy Cargo Lorry.');
+  }, [clearDefaultSmartphoneIfActive, pushDrawnUndoSnapshot, showNotice]);
+
+  const handleSpawnPrecisionHouse = useCallback(() => {
+    clearDefaultSmartphoneIfActive();
+    const prevList = drawnObjectsRef.current;
+    const house = createHouseDrawnObject(computeUniqueSpawnPosition(prevList.length));
+    pushDrawnUndoSnapshot(prevList);
+    setDrawnObjects([...prevList, house]);
+    setSelectedDrawnIds([house.id]);
+    showNotice('info', 'Spawned Connected House with detachable roof & interior spinning fan.');
+  }, [clearDefaultSmartphoneIfActive, pushDrawnUndoSnapshot, showNotice]);
+
+  const handleToggleHouseRoof = useCallback(
+    (forceSeparated?: boolean) => {
+      const list = drawnObjectsRef.current;
+      const target =
+        list.find((o) => selectedDrawnIdsRef.current.includes(o.id) && o.archetype === 'house') ||
+        list.find((o) => o.archetype === 'house');
+      if (!target) {
+        clearDefaultSmartphoneIfActive();
+        const house = createHouseDrawnObject([0, 0, 0]);
+        house.roofSeparated = forceSeparated ?? true;
+        pushDrawnUndoSnapshot(list);
+        setDrawnObjects([...list, house]);
+        setSelectedDrawnIds([house.id]);
+        showNotice('info', 'Created House with roof separated so you can inspect inside.');
+        return;
+      }
+      const nextSep = forceSeparated ?? !target.roofSeparated;
+      setDrawnObjects((prev) =>
+        prev.map((o) => (o.id === target.id ? { ...o, roofSeparated: nextSep } : o))
+      );
+      setSelectedDrawnIds([target.id]);
+      showNotice('info', nextSep ? 'House roof separated cleanly!' : 'House roof closed back flush.');
+    },
+    [clearDefaultSmartphoneIfActive, pushDrawnUndoSnapshot, showNotice]
+  );
+
+  const handleAddFanInsideHouse = useCallback(() => {
+    const list = drawnObjectsRef.current;
+    const target =
+      list.find((o) => selectedDrawnIdsRef.current.includes(o.id) && o.archetype === 'house') ||
+      list.find((o) => o.archetype === 'house');
+    if (!target) {
+      clearDefaultSmartphoneIfActive();
+      const house = createHouseDrawnObject([0, 0, 0], '#e2e8f0', true);
+      house.roofSeparated = true;
+      pushDrawnUndoSnapshot(list);
+      setDrawnObjects([...list, house]);
+      setSelectedDrawnIds([house.id]);
+      showNotice('info', 'Created House with spinning ceiling fan mounted inside.');
+      return;
+    }
+    setDrawnObjects((prev) =>
+      prev.map((o) =>
+        o.id === target.id
+          ? { ...o, hasInteriorFan: true, fanSpinSpeed: 6.5, roofSeparated: true }
+          : o
+      )
+    );
+    setSelectedDrawnIds([target.id]);
+    showNotice('info', 'Mounted spinning ceiling fan inside the house and lifted roof!');
+  }, [clearDefaultSmartphoneIfActive, pushDrawnUndoSnapshot, showNotice]);
+
+  const handleSpawnTextSquare = useCallback(
+    (text = 'DESIGN X') => {
+      clearDefaultSmartphoneIfActive();
+      const prevList = drawnObjectsRef.current;
+      const sq = createTextSquareDrawnObject(computeUniqueSpawnPosition(prevList.length), text);
+      pushDrawnUndoSnapshot(prevList);
+      setDrawnObjects([...prevList, sq]);
+      setSelectedDrawnIds([sq.id]);
+      showNotice('info', `Spawned sharp square with text "${text}".`);
+    },
+    [clearDefaultSmartphoneIfActive, pushDrawnUndoSnapshot, showNotice]
+  );
+
+  const handleRunAutoConnectSelected = useCallback(() => {
+    const selId = selectedDrawnIdsRef.current[0];
+    const target = drawnObjectsRef.current.find((o) => o.id === selId);
+    if (!target || !Array.isArray(target.children) || target.children.length < 2) {
+      showNotice('info', 'Select a multi-part object to snap floating joints flush.');
+      return;
+    }
+    const pseudoParts = target.children.map((c) => ({
+      name: c.name || 'Part',
+      shape: (['box', 'sphere', 'cylinder', 'cone', 'torus', 'capsule', 'pyramid'].includes(c.shape)
+        ? c.shape
+        : 'box') as 'box' | 'sphere' | 'cylinder' | 'cone' | 'torus' | 'capsule' | 'pyramid',
+      colorHex: c.color,
+      material: c.finish,
+      position: c.position,
+      rotation: c.rotation,
+      scale: c.scale,
+    }));
+    const snapped = snapPartsToConnectedAssembly(pseudoParts, 0.03);
+    setDrawnObjects((prev) =>
+      prev.map((o) =>
+        o.id === target.id
+          ? {
+              ...o,
+              children: o.children?.map((c, idx) => ({
+                ...c,
+                position: snapped.parts[idx]?.position ?? c.position,
+              })),
+            }
+          : o
+      )
+    );
+    showNotice('info', `Auto-connected ${snapped.snappedCount} floating joint${snapped.snappedCount === 1 ? '' : 's'}!`);
+  }, [showNotice]);
+
+  const handleAiBuildAny3D = useCallback(
+    async (promptText: string) => {
+      clearDefaultSmartphoneIfActive();
+      showNotice('info', `AI building connected sharp-edged 3D "${promptText}"...`);
+      try {
+        const resp = await fetch('/api/ai-build-3d', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ prompt: promptText, provider: 'gemini' }),
+        });
+        const payload = (await resp.json()) as TripoAnalysisResult & {
+          error?: string;
+          providerUsed?: string;
+          snappedCount?: number;
+        };
+        if (!resp.ok) throw new Error(payload.error || 'AI build failed.');
+        const prevList = drawnObjectsRef.current;
+        const created = buildTripoMultiPartDrawnObject(
+          payload,
+          computeUniqueSpawnPosition(prevList.length),
+          Boolean(payload.riggable)
+        );
+        pushDrawnUndoSnapshot(prevList);
+        setDrawnObjects([...prevList, created]);
+        setSelectedDrawnIds([created.id]);
+        showNotice(
+          'info',
+          `Built "${created.name}" via ${payload.providerUsed ?? 'Gemini'} (${payload.parts.length} connected parts).`
+        );
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Build error';
+        // Automatic AI Self-Heal on any failure!
+        try {
+          const healResp = await fetch('/api/ai-self-heal', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ errorMessage: msg, userPrompt: promptText }),
+          });
+          const healed = (await healResp.json()) as TripoAnalysisResult & { fixApplied?: string };
+          if (!healResp.ok) throw new Error('Self-heal failed');
+          const prevList = drawnObjectsRef.current;
+          const created = buildTripoMultiPartDrawnObject(
+            healed,
+            computeUniqueSpawnPosition(prevList.length),
+            false
+          );
+          pushDrawnUndoSnapshot(prevList);
+          setDrawnObjects([...prevList, created]);
+          setSelectedDrawnIds([created.id]);
+          showNotice('info', `Auto-Healed & built "${created.name}": ${healed.fixApplied ?? 'fixed connectivity.'}`);
+        } catch {
+          showNotice('error', `Could not build "${promptText}": ${msg}`);
+        }
+      }
+    },
+    [clearDefaultSmartphoneIfActive, pushDrawnUndoSnapshot, showNotice]
+  );
+
+  const handleRunAiSelfHealRebuild = useCallback(async () => {
+    const selId = selectedDrawnIdsRef.current[0];
+    const target = drawnObjectsRef.current.find((o) => o.id === selId);
+    const targetName = target?.name ?? 'Iron Man Mark VI';
+    showNotice('info', `AI Self-Heal scanning & rebuilding "${targetName}"...`);
+    try {
+      const resp = await fetch('/api/ai-self-heal', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          errorMessage: 'Verify geometry integrity, sharpen edges, and snap all disconnected parts',
+          userPrompt: targetName,
+          parts: target?.children ?? [],
+        }),
+      });
+      const healed = (await resp.json()) as TripoAnalysisResult & {
+        error?: string;
+        fixApplied?: string;
+      };
+      if (!resp.ok) throw new Error(healed.error || 'Self-heal error.');
+      const prevList = drawnObjectsRef.current;
+      const rebuilt = buildTripoMultiPartDrawnObject(
+        healed,
+        target?.position ?? computeUniqueSpawnPosition(prevList.length),
+        Boolean(healed.riggable)
+      );
+      pushDrawnUndoSnapshot(prevList);
+      setDrawnObjects(
+        target ? prevList.map((o) => (o.id === target.id ? rebuilt : o)) : [...prevList, rebuilt]
+      );
+      setSelectedDrawnIds([rebuilt.id]);
+      showNotice('info', `Self-Healed "${rebuilt.name}": ${healed.fixApplied ?? 'Rebuilt cleanly.'}`);
+    } catch (err) {
+      showNotice('error', err instanceof Error ? err.message : 'Self-heal unavailable right now.');
+    }
+  }, [pushDrawnUndoSnapshot, showNotice]);
+
+  const handleRunQuickVoiceIntent = useCallback(
+    (transcript: string): string | null => {
+      const intent = parseQuickVoiceIntent(transcript);
+      if (!intent) return null;
+      if (intent.type === 'spawn_car') {
+        handleSpawnPrecisionCar();
+        return 'Spawned sharp-edged Connected Sports Car with 4 flush wheels.';
+      }
+      if (intent.type === 'spawn_lorry') {
+        handleSpawnPrecisionLorry();
+        return 'Spawned 6-Wheel Heavy Cargo Lorry with connected steel chassis.';
+      }
+      if (intent.type === 'spawn_house') {
+        handleSpawnPrecisionHouse();
+        return 'Spawned Connected House with detachable roof and interior ceiling fan.';
+      }
+      if (intent.type === 'toggle_house_roof') {
+        handleToggleHouseRoof(intent.separated);
+        return intent.separated ? 'Separated house roof to inspect inside.' : 'Closed house roof back flush.';
+      }
+      if (intent.type === 'add_house_fan') {
+        handleAddFanInsideHouse();
+        return 'Mounted a spinning ceiling fan right inside the house!';
+      }
+      if (intent.type === 'spawn_square') {
+        handleSpawnTextSquare(intent.text ?? 'DESIGN X');
+        return `Created sharp square block${intent.text ? ` with "${intent.text}"` : ''}.`;
+      }
+      if (intent.type === 'write_text') {
+        const list = drawnObjectsRef.current;
+        const target =
+          list.find((o) => selectedDrawnIdsRef.current.includes(o.id)) || list[list.length - 1];
+        if (!target) {
+          handleSpawnTextSquare(intent.text);
+          return `Created a square block with "${intent.text}" written on it.`;
+        }
+        setDrawnObjects((prev) =>
+          prev.map((o) =>
+            o.id === target.id
+              ? { ...o, surfaceText: intent.text, surfaceTextColor: '#f8fafc', surfaceTextScale: 1 }
+              : o
+          )
+        );
+        setSelectedDrawnIds([target.id]);
+        return `Wrote "${intent.text}" onto ${target.name}.`;
+      }
+      if (intent.type === 'change_color') {
+        const list = drawnObjectsRef.current;
+        const target =
+          list.find((o) => selectedDrawnIdsRef.current.includes(o.id)) || list[list.length - 1];
+        if (!target) return 'Select an object first to change its color.';
+        setDrawnObjects((prev) =>
+          prev.map((o) => (o.id === target.id ? { ...o, color: intent.colorHex } : o))
+        );
+        return `Changed ${target.name} color to ${intent.colorName}.`;
+      }
+      if (intent.type === 'smart_action') {
+        const list = drawnObjectsRef.current;
+        const target =
+          list.find((o) => selectedDrawnIdsRef.current.includes(o.id)) || list[list.length - 1];
+        if (!target) return 'Select an object first to attach an action.';
+        setDrawnObjects((prev) =>
+          prev.map((o) =>
+            o.id === target.id
+              ? { ...o, smartAction: { mode: intent.mode, speed: 1.2, label: intent.label } }
+              : o
+          )
+        );
+        return `Applied "${intent.label}" action to ${target.name}.`;
+      }
+      if (intent.type === 'delete_selected') {
+        const ids = selectedDrawnIdsRef.current;
+        if (ids.length === 0) return 'Select an object first to move to Dustbin.';
+        handleDeleteDrawnIdsRef.current(ids);
+        return 'Moved selected object to the Dustbin and deleted it.';
+      }
+      if (intent.type === 'self_heal_rebuild') {
+        void handleRunAiSelfHealRebuild();
+        return 'Running Gemini AI Self-Heal to diagnose, reconnect, and rebuild the 3D model.';
+      }
+      if (intent.type === 'create_any_3d') {
+        void handleAiBuildAny3D(intent.prompt);
+        return `Building connected multi-part 3D "${intent.prompt}" with auto-heal protection.`;
+      }
+      if (intent.type === 'rig_action') {
+        const list = drawnObjectsRef.current;
+        const target =
+          list.find((o) => selectedDrawnIdsRef.current.includes(o.id)) ||
+          list.find((o) => o.archetype === 'iron_man' || /iron\s*man/i.test(o.name)) ||
+          list[0];
+        if (!target) return 'Spawn Iron Man Mark VI first to animate.';
+        setDrawnObjects((prev) =>
+          prev.map((o) => (o.id === target.id ? { ...o, rigAction: intent.action } : o))
+        );
+        setSelectedDrawnIds([target.id]);
+        return `${target.name} is now performing "${intent.action.toUpperCase()}".`;
+      }
+      if (intent.type === 'toggle_grid') {
+        setCoordGridVisible(intent.visible);
+        return `Background grid turned ${intent.visible ? 'ON' : 'OFF'}.`;
+      }
+      if (intent.type === 'reset_frame') {
+        handleResetFrameView();
+        return 'Frame reset straight to front center view.';
+      }
+      if (intent.type === 'new_tab') {
+        handleCreateProjectTabRef.current();
+        return 'Opened a brand new blank project tab.';
+      }
+      if (intent.type === 'merge') {
+        handleMergeDrawn();
+        return 'Merged selected objects together.';
+      }
+      if (intent.type === 'split') {
+        const targetId = selectedDrawnIdsRef.current[0];
+        if (!targetId) return 'Select a merged object first to split it.';
+        handleSplitMergedObject(targetId);
+        return 'Split merged object back into original parts.';
+      }
+      if (intent.type === 'move_arrow') {
+        const selId = selectedDrawnIdsRef.current[0];
+        const obj = drawnObjectsRef.current.find((o) => o.id === selId);
+        if (!obj) return 'Select a 3D object to move with arrows.';
+        const nextPos = computeArrowMovePosition(obj.position, intent.key, false, 0.35);
+        if (nextPos) {
+          setDrawnObjects((prev) =>
+            prev.map((o) => (o.id === obj.id ? { ...o, position: nextPos } : o))
+          );
+        }
+        return `Moved ${obj.name} ${intent.key.replace('Arrow', '').toLowerCase()}.`;
+      }
+      if (intent.type === 'open_yolo_tripo') {
+        setYoloTripoOpen(true);
+        return 'Opened YOLO + Tripo 3D reconstruction panel.';
+      }
+      if (intent.type === 'spawn_iron_man') {
+        handleSpawnIronManMarkVI();
+        return 'Spawned Iron Man Mark VI with triangular Arc Reactor and skeleton rig.';
+      }
+      if (intent.type === 'reference_search') {
+        setRefVerifyQuery(intent.query);
+        setRefVerifyOpen(true);
+        return `Searching Google references for "${intent.query}".`;
+      }
+      return null;
+    },
+    [
+      handleAddFanInsideHouse,
+      handleAiBuildAny3D,
+      handleMergeDrawn,
+      handleResetFrameView,
+      handleRunAiSelfHealRebuild,
+      handleSpawnIronManMarkVI,
+      handleSpawnPrecisionCar,
+      handleSpawnPrecisionHouse,
+      handleSpawnPrecisionLorry,
+      handleSpawnTextSquare,
+      handleSplitMergedObject,
+      handleToggleHouseRoof,
+    ]
+  );
+
   const handleDeleteDrawnIds = useCallback(
     (ids: string[]) => {
       if (ids.length === 0) return;
@@ -3801,6 +4915,7 @@ function DesktopHoloLab() {
     },
     [pushDrawnUndoSnapshot, showNotice]
   );
+  handleDeleteDrawnIdsRef.current = handleDeleteDrawnIds;
 
   const handleUndoCommon = useCallback(() => {
     const stack = commonUndoStackRef.current;
@@ -4383,6 +5498,33 @@ function DesktopHoloLab() {
             target.tagName === 'SELECT' ||
             target.isContentEditable)
       );
+
+      // Keyboard Arrow Controls: move selected 3D element smoothly (Shift+Up/Down = Z depth)
+      if (!isTypingInput && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) {
+        const selId = selectedDrawnIdsRef.current[0];
+        if (selId) {
+          const obj = drawnObjectsRef.current.find((o) => o.id === selId);
+          if (obj) {
+            const nextPos = computeArrowMovePosition(obj.position, e.key, e.shiftKey, 0.24);
+            if (nextPos) {
+              e.preventDefault();
+              setDrawnObjects((prev) =>
+                prev.map((o) => (o.id === selId ? { ...o, position: nextPos } : o))
+              );
+              return;
+            }
+          }
+        } else if (selectedPartIdRef.current) {
+          const pid = selectedPartIdRef.current;
+          const curOffset: Vec3Tuple = partOverridesRef.current[pid]?.customOffset ?? [0, 0, 0];
+          const nextPos = computeArrowMovePosition(curOffset, e.key, e.shiftKey, 0.18);
+          if (nextPos) {
+            e.preventDefault();
+            handleUpdatePartOverride(pid, { customOffset: nextPos });
+            return;
+          }
+        }
+      }
 
       const action = resolveStudioShortcut({
         key: e.key,
@@ -6222,8 +7364,29 @@ function DesktopHoloLab() {
     setStudioBackground(freshTab.studioBackground);
     setSelectedDrawnIds([]);
     setSelectedPartId(null);
+    if (cloudUser && cloudUser.emailVerified && cloudHydratedRef.current) {
+      knownCloudIdsRef.current.add(newId);
+      setCloudSyncStatus('saving');
+      void saveCloudProjectTab(
+        cloudUser.uid,
+        {
+          id: newId,
+          title: freshTab.title,
+          modelId: freshTab.activeModel.id,
+          modelName: freshTab.activeModel.name,
+          orderIndex: nextIdx - 1,
+          drawnObjects: [],
+          partOverrides: {},
+          studioBackground: freshTab.studioBackground,
+        },
+        true
+      )
+        .then(() => setCloudSyncStatus('saved'))
+        .catch(() => setCloudSyncStatus('error'));
+    }
     showNotice('info', `Opened empty 3D project tab "${freshTab.title}" with 0 objects.`);
-  }, [activeProjectTabId, customAnimations, projectTabs.length, setSelectedPartId, showNotice, studioBackground]);
+  }, [activeProjectTabId, cloudUser, customAnimations, projectTabs.length, setSelectedPartId, showNotice, studioBackground]);
+  handleCreateProjectTabRef.current = handleCreateProjectTab;
 
   const handleCloseProjectTab = useCallback(
     (tabId: string) => {
@@ -6239,9 +7402,183 @@ function DesktopHoloLab() {
         setCustomAnimations(next.customAnimations);
         setStudioBackground(next.studioBackground);
       }
+      if (cloudUser && cloudUser.emailVerified && knownCloudIdsRef.current.has(tabId)) {
+        knownCloudIdsRef.current.delete(tabId);
+        void deleteCloudProjectTab(cloudUser.uid, tabId).catch(() => {
+          setCloudSyncStatus('error');
+        });
+      }
     },
-    [activeProjectTabId, projectTabs]
+    [activeProjectTabId, cloudUser, projectTabs]
   );
+
+  // Firebase Cloud Sign-In / Out & Multi-Tab Sync
+  const handleCloudSignIn = useCallback(async () => {
+    try {
+      await signInWithGoogleCloud();
+      showNotice('info', 'Signed in to cloud project storage.');
+    } catch {
+      showNotice('error', 'Google sign-in was cancelled or blocked.');
+    }
+  }, [showNotice]);
+
+  const handleCloudSignOut = useCallback(async () => {
+    try {
+      await signOutFromCloud();
+      cloudHydratedRef.current = false;
+      knownCloudIdsRef.current.clear();
+      lastSavedCloudSigRef.current = '';
+      setCloudSyncStatus('idle');
+      showNotice('info', 'Signed out of cloud storage.');
+    } catch {
+      showNotice('error', 'Could not sign out right now.');
+    }
+  }, [showNotice]);
+
+  useEffect(() => {
+    if (!cloudAuthReady) return;
+    if (!cloudUser || !cloudUser.emailVerified) {
+      cloudHydratedRef.current = false;
+      knownCloudIdsRef.current.clear();
+      setCloudSyncStatus('idle');
+      return;
+    }
+    let cancelled = false;
+    setCloudSyncStatus('loading');
+    void fetchUserCloudProjects(cloudUser.uid)
+      .then((remoteTabs) => {
+        if (cancelled) return;
+        if (remoteTabs.length > 0) {
+          knownCloudIdsRef.current = new Set(remoteTabs.map((r) => r.id));
+          const hydrated: ProjectTabRecord[] = remoteTabs.map((r, idx) => ({
+            id: r.id,
+            title: r.title,
+            activeModel:
+              getPresetModelById(r.modelId) ??
+              (r.modelId.startsWith('empty-')
+                ? createEmptyWorkspaceBlueprintModel(idx + 1)
+                : PRESET_MODELS[0]),
+            partOverrides: r.partOverrides,
+            drawnObjects: r.drawnObjects,
+            customAnimations: {},
+            studioBackground: r.studioBackground,
+          }));
+          setProjectTabs(hydrated);
+          const first = hydrated[0]!;
+          setActiveProjectTabId(first.id);
+          partOverridesRef.current = first.partOverrides;
+          setActiveModel(first.activeModel);
+          setPartOverrides(first.partOverrides);
+          setDrawnObjects(first.drawnObjects);
+          setStudioBackground(first.studioBackground);
+          setSelectedDrawnIds([]);
+          setSelectedPartId(null);
+          lastSavedCloudSigRef.current = JSON.stringify({
+            id: first.id,
+            title: first.title,
+            modelId: first.activeModel.id,
+            drawnObjects: first.drawnObjects,
+            partOverrides: first.partOverrides,
+            studioBackground: first.studioBackground,
+          });
+          showNotice('info', `Loaded ${hydrated.length} cloud project tab${hydrated.length === 1 ? '' : 's'}.`);
+        } else {
+          // First-time sign-in: seed current active tab as the user's first cloud doc
+          const cur = projectTabsRef.current[0];
+          if (cur) {
+            knownCloudIdsRef.current.add(cur.id);
+            void saveCloudProjectTab(
+              cloudUser.uid,
+              {
+                id: cur.id,
+                title: cur.title,
+                modelId: activeModelRef.current.id,
+                modelName: activeModelRef.current.name,
+                orderIndex: 0,
+                drawnObjects: drawnObjectsRef.current,
+                partOverrides: partOverridesRef.current,
+                studioBackground: studioBackgroundRef.current,
+              },
+              true
+            ).catch(() => setCloudSyncStatus('error'));
+          }
+        }
+        cloudHydratedRef.current = true;
+        setCloudSyncStatus('saved');
+      })
+      .catch(() => {
+        if (!cancelled) setCloudSyncStatus('error');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [cloudAuthReady, cloudUser, setSelectedPartId, showNotice]);
+
+  useEffect(() => {
+    if (!cloudUser || !cloudUser.emailVerified || !cloudHydratedRef.current) return;
+    const activeTab = projectTabs.find((t) => t.id === activeProjectTabId);
+    if (!activeTab) return;
+    const orderIndex = Math.max(
+      0,
+      projectTabs.findIndex((t) => t.id === activeProjectTabId)
+    );
+    const sig = JSON.stringify({
+      id: activeTab.id,
+      title: activeTab.title,
+      modelId: activeModel.id,
+      drawnObjects,
+      partOverrides,
+      studioBackground,
+    });
+    if (sig === lastSavedCloudSigRef.current) return;
+
+    if (cloudSaveTimerRef.current !== null) {
+      window.clearTimeout(cloudSaveTimerRef.current);
+    }
+    cloudSaveTimerRef.current = window.setTimeout(() => {
+      cloudSaveTimerRef.current = null;
+      const isNew = !knownCloudIdsRef.current.has(activeTab.id);
+      knownCloudIdsRef.current.add(activeTab.id);
+      setCloudSyncStatus('saving');
+      void saveCloudProjectTab(
+        cloudUser.uid,
+        {
+          id: activeTab.id,
+          title: activeTab.title,
+          modelId: activeModel.id,
+          modelName: activeModel.name,
+          orderIndex,
+          drawnObjects,
+          partOverrides,
+          studioBackground,
+        },
+        isNew
+      )
+        .then(() => {
+          lastSavedCloudSigRef.current = sig;
+          setCloudSyncStatus('saved');
+        })
+        .catch(() => {
+          setCloudSyncStatus('error');
+        });
+    }, 1600);
+
+    return () => {
+      if (cloudSaveTimerRef.current !== null) {
+        window.clearTimeout(cloudSaveTimerRef.current);
+        cloudSaveTimerRef.current = null;
+      }
+    };
+  }, [
+    activeModel.id,
+    activeModel.name,
+    activeProjectTabId,
+    cloudUser,
+    drawnObjects,
+    partOverrides,
+    projectTabs,
+    studioBackground,
+  ]);
 
   const projectTabSummaries: ProjectTabSummary[] = useMemo(
     () =>
@@ -6410,7 +7747,6 @@ function DesktopHoloLab() {
             setBlenderWorkspace(ws.id);
             setBlenderMode(ws.interactionMode);
             setRenderMode(ws.renderMode);
-            setCoordGridVisible(ws.showGrid);
             setRigSkeletonEnabled(ws.showRig);
             handleToggleRenderWireframe(ws.showWireframe);
             showNotice('info', `Switched to Blender ${ws.name} workspace.`);
@@ -6604,7 +7940,6 @@ function DesktopHoloLab() {
               setBlenderWorkspace(ws.id);
               setBlenderMode(ws.interactionMode);
               setRenderMode(ws.renderMode);
-              setCoordGridVisible(ws.showGrid);
               setRigSkeletonEnabled(ws.showRig);
               handleToggleRenderWireframe(ws.showWireframe);
             }
@@ -6943,6 +8278,11 @@ function DesktopHoloLab() {
       setLastVoiceReplyText(cleaned);
       setLastVoiceCommandSummary(cleaned);
       setAssistantTranscript(cleaned);
+      // SINGLE VOICE RULE: Never play browser TTS when Gemini Live voice is already speaking!
+      if (isGeminiLiveVoiceActive()) {
+        cancelAllBrowserSpeech();
+        return;
+      }
       speakVoiceReply(cleaned, {
         enabled: forceSpeak || voiceAutoSpeakEnabledRef.current,
       });
@@ -7119,6 +8459,12 @@ function DesktopHoloLab() {
       },
       onUserTranscript: (text) => {
         setUserTranscript(text);
+        const quickReply = handleRunQuickVoiceIntent(text);
+        if (quickReply) {
+          deliverVoiceReply(quickReply);
+          showNotice('info', quickReply);
+          return;
+        }
         const model = activeModelRef.current;
         const selPart = model.parts.find((p) => p.id === selectedPartIdRef.current);
         const localConvo = buildLocalConversationalVoiceAnswer(text, {
@@ -7386,86 +8732,32 @@ function DesktopHoloLab() {
         </div>
       )}
 
-      {/* 3-Second Proximity Hold Auto-Merge Loading Popup */}
+      {/* Manual-Only Proximity Merge Button (NEVER auto-merges without clicking!) */}
       {proximityMerge.phase === 'loading' && (
         <div
           data-testid="proximity-merge-popup"
-          data-merge-progress={proximityMerge.progress.toFixed(2)}
-          data-merge-remaining={proximityMerge.remainingSeconds.toFixed(1)}
-          className="fixed top-14 left-1/2 -translate-x-1/2 z-40 w-[336px] max-w-[92vw] rounded-xl bg-slate-950/95 border border-emerald-400/70 px-4 py-3 shadow-[0_14px_40px_rgba(16,185,129,0.28)]"
+          className="fixed top-[92px] left-1/2 -translate-x-1/2 z-40 rounded-xl bg-[#0e111a]/95 border border-emerald-400/65 px-3 py-2 shadow-[0_14px_36px_rgba(16,185,129,0.28)] flex items-center gap-2.5"
         >
-          <div className="flex items-center gap-3">
-            <div className="relative w-12 h-12 shrink-0 flex items-center justify-center">
-              <svg viewBox="0 0 44 44" className="w-12 h-12 -rotate-90">
-                <circle
-                  cx="22"
-                  cy="22"
-                  r="18"
-                  fill="none"
-                  stroke="rgba(51,65,85,0.85)"
-                  strokeWidth="3.5"
-                />
-                <circle
-                  cx="22"
-                  cy="22"
-                  r="18"
-                  fill="none"
-                  stroke="#34d399"
-                  strokeWidth="3.5"
-                  strokeLinecap="round"
-                  strokeDasharray={113.1}
-                  strokeDashoffset={113.1 * (1 - proximityMerge.progress)}
-                />
-              </svg>
-              <span className="absolute text-[11px] font-bold font-mono-tabular text-emerald-200">
-                {proximityMerge.remainingSeconds.toFixed(1)}s
-              </span>
-            </div>
-
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] font-semibold text-emerald-200 tracking-wide uppercase">
-                  Auto-Joining Objects
-                </span>
-                <span className="text-[10px] font-mono-tabular text-sky-300">
-                  {Math.round(proximityMerge.progress * 100)}%
-                </span>
-              </div>
-              <div className="mt-0.5 text-[11px] text-slate-200 truncate">
-                {proximityMerge.nameA} + {proximityMerge.nameB}
-              </div>
-              <div className="mt-1.5 h-1.5 w-full rounded bg-slate-800 overflow-hidden">
-                <div
-                  className="h-full bg-gradient-to-r from-sky-400 to-emerald-400 transition-all duration-100"
-                  style={{ width: `${Math.round(proximityMerge.progress * 100)}%` }}
-                />
-              </div>
-            </div>
-          </div>
-
-          <div className="mt-2.5 flex items-center justify-between gap-2">
-            <span className="text-[10px] text-slate-400">
-              Hold close for 3s to lock &amp; merge
-            </span>
-            <div className="flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                data-testid="proximity-merge-now-btn"
-                onClick={handleMergeProximityNow}
-                className="px-2.5 py-1 rounded text-[10px] font-semibold bg-emerald-500/20 hover:bg-emerald-500/35 text-emerald-200 border border-emerald-400/60 transition-colors cursor-pointer"
-              >
-                Merge Now
-              </button>
-              <button
-                type="button"
-                data-testid="proximity-merge-cancel-btn"
-                onClick={handleCancelProximityMerge}
-                className="px-2 py-1 rounded text-[10px] font-medium bg-slate-800/90 hover:bg-slate-700 text-slate-300 border border-slate-700 transition-colors cursor-pointer"
-              >
-                Cancel
-              </button>
-            </div>
-          </div>
+          <span className="text-[11px] font-medium text-slate-200 max-w-[200px] truncate">
+            {proximityMerge.nameA} + {proximityMerge.nameB}
+          </span>
+          <button
+            type="button"
+            data-testid="proximity-merge-now-btn"
+            onClick={handleMergeProximityNow}
+            className="h-7 px-3 rounded-lg text-[11px] font-semibold bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer whitespace-nowrap"
+          >
+            Merge
+          </button>
+          <button
+            type="button"
+            data-testid="proximity-merge-cancel-btn"
+            aria-label="Dismiss merge prompt"
+            onClick={handleCancelProximityMerge}
+            className="w-6 h-6 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-300 inline-flex items-center justify-center cursor-pointer text-xs"
+          >
+            ×
+          </button>
         </div>
       )}
 
@@ -7763,11 +9055,11 @@ function DesktopHoloLab() {
         </div>
       )}
 
-      {/* Transparent 2D Holographic Hand Skeleton & Pointer Overlay Canvas */}
+      {/* Transparent 2D Holographic Hand Skeleton & Pointer Overlay Canvas (elevated above UI so full hand structure is always visible) */}
       <canvas
         ref={handOverlayCanvasRef}
-        className={`fixed inset-0 w-full h-full z-[15] pointer-events-none ${
-          handCameraActive ? 'block' : 'hidden'
+        className={`fixed inset-0 w-full h-full z-[45] pointer-events-none ${
+          handCameraActive || handToolActive ? 'block' : 'hidden'
         }`}
       />
 
@@ -7920,6 +9212,7 @@ function DesktopHoloLab() {
               onOpenScripting={() => setScriptingOpen((v) => !v)}
               studioBackground={studioBackground}
               liveCameraBg={liveCameraBg}
+              onToggleLiveCameraHand={() => void handleToggleLiveCameraBg()}
               coordGridVisible={coordGridVisible}
               onSelectBackgroundOption={handleSelectBackgroundOption}
               onSelectBgColor={(hex, label) => {
@@ -7939,12 +9232,76 @@ function DesktopHoloLab() {
               onToggleDesignLock={() => handleToggleDesignLock()}
               penToolActive={penToolActive}
               onTogglePenTool={() => handleTogglePenTool()}
+              onResetFrame={handleResetFrameView}
+              onToggleCoordGrid={() => {
+                const next = !coordGridVisibleRef.current;
+                setCoordGridVisible(next);
+                showNotice('info', `Background grid ${next ? 'ON' : 'OFF'}.`);
+              }}
+              onOpenYoloTripo={() => setYoloTripoOpen(true)}
+              onOpenBlenderPipeline={() => setBlenderPipelineOpen(true)}
+              onOpenReferenceVerify={() => {
+                setRefVerifyQuery('car tire');
+                setRefVerifyOpen(true);
+              }}
+              cloudUserEmail={cloudUser?.email ?? null}
+              cloudSyncStatus={cloudSyncStatus}
+              onCloudSignIn={() => void handleCloudSignIn()}
+              onCloudSignOut={() => void handleCloudSignOut()}
             />
+
+            {/* Persistent Visible Project Tabs Strip (switch between Project 1, Project 2, ...) */}
+            <nav
+              data-testid="visible-project-tabs-strip"
+              aria-label="Project Tabs"
+              className="fixed top-[52px] left-0 right-0 z-30 h-[30px] bg-[#0b0e17] border-b border-[#1f2538] px-3 flex items-center gap-1.5 overflow-x-auto select-none"
+            >
+              {projectTabSummaries.map((tab, idx) => {
+                const isActive = tab.id === activeProjectTabId;
+                return (
+                  <div
+                    key={tab.id}
+                    className={`h-[22px] rounded-md px-2 text-[10.5px] font-medium inline-flex items-center gap-1.5 shrink-0 border transition-colors ${
+                      isActive
+                        ? 'bg-[#7c3aed]/25 border-[#7c3aed]/65 text-white'
+                        : 'bg-[#131726] border-[#222940] text-slate-400 hover:text-slate-100'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      data-testid={`project-tab-btn-${idx + 1}`}
+                      onClick={() => handleSelectProjectTab(tab.id)}
+                      className="cursor-pointer whitespace-nowrap max-w-[160px] truncate"
+                    >
+                      {tab.title}
+                    </button>
+                    {projectTabSummaries.length > 1 && (
+                      <button
+                        type="button"
+                        aria-label={`Close ${tab.title}`}
+                        onClick={() => handleCloseProjectTab(tab.id)}
+                        className="text-slate-400 hover:text-rose-300 cursor-pointer leading-none"
+                      >
+                        ×
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+              <button
+                type="button"
+                data-testid="project-tabs-strip-add-btn"
+                onClick={handleCreateProjectTab}
+                className="h-[22px] px-2 rounded-md bg-[#14192a] hover:bg-[#1d243b] border border-dashed border-[#344066] text-emerald-300 text-[10.5px] font-semibold inline-flex items-center gap-1 shrink-0 cursor-pointer whitespace-nowrap"
+              >
+                + New Tab
+              </button>
+            </nav>
 
             {penToolActive && (
               <div
                 data-testid="pen-tool-mini-bar"
-                className="fixed top-[56px] left-1/2 -translate-x-1/2 z-40 h-9 px-2.5 rounded-lg bg-[#0e111a] border border-sky-400/50 shadow-2xl flex items-center gap-2 text-[11px] text-slate-100"
+                className="fixed top-[88px] left-1/2 -translate-x-1/2 z-40 h-9 px-2.5 rounded-lg bg-[#0e111a] border border-sky-400/50 shadow-2xl flex items-center gap-2 text-[11px] text-slate-100"
               >
                 <span className="font-semibold text-sky-300 whitespace-nowrap shrink-0">Pen Draw</span>
                 <div className="w-px h-4 bg-[#252b40]" />
@@ -8148,6 +9505,17 @@ function DesktopHoloLab() {
               onRunMegaCodeBuild={handleRunMegaCodeBuild}
               onBuildAiPcb={handleBuildAiPcb}
               onSyncAllMcpApps={() => void handleSyncAllMcpServers()}
+              onSpawnPrecisionCar={handleSpawnPrecisionCar}
+              onSpawnPrecisionLorry={handleSpawnPrecisionLorry}
+              onSpawnPrecisionHouse={handleSpawnPrecisionHouse}
+              onToggleHouseRoof={() => handleToggleHouseRoof()}
+              onAddFanInsideHouse={handleAddFanInsideHouse}
+              onSpawnTextSquare={() => handleSpawnTextSquare('DESIGN X')}
+              onSpawnIronManSharp={handleSpawnIronManMarkVI}
+              onOpenEdgeContourPipeline={() => setYoloTripoOpen(true)}
+              onRunAutoConnectSelected={handleRunAutoConnectSelected}
+              onRunAiSelfHeal={() => void handleRunAiSelfHealRebuild()}
+              onOpenBlenderPipeline={() => setBlenderPipelineOpen(true)}
             />
 
             <CanvaBottomBar
@@ -8740,20 +10108,6 @@ function DesktopHoloLab() {
         onSwitchToDraw={() => handleSelectPhotoshopTool('brush')}
       />
 
-      {/* Live Camera 3D Object Scanner Popup Modal */}
-      <CameraScannerModal
-        open={cameraScannerOpen}
-        onClose={() => setCameraScannerOpen(false)}
-        onSpawnScannedObject={handleSpawnScannedObject}
-      />
-
-      {/* Live 3D Object Creating Studio Modal (Camera Capture -> 3D Analysis -> Multi-Part Model) */}
-      <Live3DCreatorModal
-        open={live3DCreatorOpen}
-        onClose={() => setLive3DCreatorOpen(false)}
-        onCreateBlueprintModel={handleCreateLive3DModel}
-      />
-
       {/* Real-Time Semantic Scene Inspector & Single-Click Logical Assembly Dock */}
       <LabErrorBoundary variant="panel" scopeLabel="Semantic Scene Inspector">
         <SemanticSceneInspector
@@ -8962,6 +10316,8 @@ function DesktopHoloLab() {
         };
 
         const runObjectAi = (prompt: string): string => {
+          const quickReply = handleRunQuickVoiceIntent(prompt);
+          if (quickReply) return quickReply;
           const lower = prompt.toLowerCase();
           if (/(unlock|அன்லாக்|unfreeze)/.test(lower)) {
             handleToggleDesignLock(false);
@@ -9255,6 +10611,23 @@ function DesktopHoloLab() {
               else setModelQuickPos(nextPos);
               showNotice('info', `Aligned to ${align}.`);
             }}
+            onSplitMerged={handleSplitMergedObject}
+            onChangeRigAction={handleChangeRigAction}
+            onToggleShowSkeleton={handleToggleShowSkeleton}
+            onMorphShape={(id, shape) => {
+              setDrawnObjects((prev) =>
+                prev.map((o) =>
+                  o.id === id
+                    ? {
+                        ...o,
+                        shape,
+                        archetype: o.archetype === 'iron_man' ? 'object' : o.archetype,
+                      }
+                    : o
+                )
+              );
+              showNotice('info', `Morphed shape to ${shape}.`);
+            }}
           />
         );
       })()}
@@ -9428,6 +10801,219 @@ function DesktopHoloLab() {
           />
         </div>
       )}
+
+      {/* YOLO-style Detection + Tripo-style 6-Stage 3D Reconstruction Pipeline Modal */}
+      <YoloTripoPipelineModal
+        open={yoloTripoOpen}
+        onClose={() => setYoloTripoOpen(false)}
+        onSpawnFromAnalysis={handleSpawnFromYoloTripo}
+      />
+
+      {/* Google Search API + Gemini API Reference Verification Modal */}
+      <ReferenceVerifyModal
+        open={refVerifyOpen}
+        initialQuery={refVerifyQuery}
+        onClose={() => setRefVerifyOpen(false)}
+        onConfirmSpawn={handleSpawnFromReferenceVerify}
+      />
+
+      {/* Sleek Floating Character Action Bar when a riggable hero/character is selected */}
+      {(() => {
+        const activeRigTarget =
+          drawnObjects.find(
+            (o) => selectedDrawnIds.includes(o.id) && isDrawnObjectRiggable(o)
+          ) ?? null;
+        if (!activeRigTarget || canvaPresentMode) return null;
+        return (
+          <FloatingRigActionBar
+            visible
+            targetName={activeRigTarget.name}
+            activeAction={activeRigTarget.rigAction ?? 'idle'}
+            showSkeleton={Boolean(activeRigTarget.showSkeleton)}
+            onSelectAction={(act) => handleChangeRigAction(activeRigTarget.id, act)}
+            onToggleSkeleton={() => handleToggleShowSkeleton(activeRigTarget.id)}
+            onResetPose={() => handleChangeRigAction(activeRigTarget.id, 'tpose')}
+          />
+        );
+      })()}
+
+      {/* Interactive Hand & Mouse Trash / Dustbin Drop Zone */}
+      <DustbinDropZone
+        visible={!canvaPresentMode}
+        zoneRef={dustbinZoneRef}
+        isHot={dustbinHot}
+        hasSelection={selectedDrawnIds.length > 0}
+        selectedName={
+          drawnObjects.find((o) => o.id === selectedDrawnIds[0])?.name
+        }
+        onDeleteSelected={() => handleDeleteDrawnIds(selectedDrawnIds)}
+      />
+
+      {/* Unified Hand Tracking & Camera Access Hub HUD */}
+      <HandToolOverlayBar
+        visible={handToolActive && !canvaPresentMode}
+        cameraActive={handCameraActive}
+        bgCameraActive={liveCameraBg}
+        cameraStatus={cameraHubSnapshot.status}
+        cameraError={cameraHubSnapshot.errorMessage}
+        virtualHandMode={virtualHandMode}
+        onRetryCamera={() => {
+          setVirtualHandMode(false);
+          setCameraScannerOpen(false);
+          setLive3DCreatorOpen(false);
+          releaseOtherCameraOwners(['hand_tracker', 'live_bg']);
+          void handleToggleLiveCameraBg(true);
+        }}
+        onToggleVirtualHand={() => {
+          setVirtualHandMode((prev) => {
+            const next = !prev;
+            if (next && liveCameraBgRef.current) {
+              void handleToggleLiveCameraBg(false, { keepHandTool: true });
+            }
+            return next;
+          });
+        }}
+        onToggleBgCamera={() => {
+          handAutoEnabledBgRef.current = false;
+          void handleToggleLiveCameraBg(undefined, { keepHandTool: true });
+        }}
+        stream={getSharedCameraStream() ?? handTrackerRef.current?.getStream() ?? null}
+        mode={handToolMode}
+        onChangeMode={setHandToolMode}
+        onLayerStep={handleHandLayerStep}
+        onScaleStep={handleHandScaleStep}
+        onClose={() => {
+          void handleToggleLiveCameraBg(false);
+        }}
+        snapshot={gestureSnapshot}
+        selectedName={
+          drawnObjects.find((o) => o.id === selectedDrawnIds[0])?.name ??
+          activeModel.parts.find((p) => p.id === selectedPartId)?.name
+        }
+        selectedZ={
+          drawnObjects.find((o) => o.id === selectedDrawnIds[0])?.position[2] ??
+          (selectedPartId ? partOverrides[selectedPartId]?.customOffset?.[2] ?? 0 : 0)
+        }
+      />
+
+      {/* 5-Phase AI-to-Blender 3D Pipeline Studio (S-S-M-P-C Prompting, Cleanup & Stats, Rig/PBR, Export) */}
+      <BlenderPipelineModal
+        open={blenderPipelineOpen}
+        onClose={() => setBlenderPipelineOpen(false)}
+        selectedName={drawnObjects.find((o) => o.id === selectedDrawnIds[0])?.name}
+        getMeshStats={() =>
+          engineRef.current?.getMeshTopologyStats() ?? {
+            meshes: 0,
+            vertices: 0,
+            triangles: 0,
+            edges: 0,
+            faces: 0,
+          }
+        }
+        onBuildFromOptimizedPrompt={(prompt) => void handleAiBuildAny3D(prompt)}
+        onOpenTripoStudio={() => setYoloTripoOpen(true)}
+        onApplyModifier={(modId) => {
+          const sel = drawnObjectsRef.current.find((o) => selectedDrawnIdsRef.current.includes(o.id));
+          if (modId === 'wireframe' && sel) {
+            handleUpdateDrawnObject(sel.id, { wireframe: !sel.wireframe });
+          }
+          handleBlenderAddModifier(modId);
+        }}
+        onAutoConnectParts={handleRunAutoConnectSelected}
+        onGroundAndCenter={() => {
+          const selId = selectedDrawnIdsRef.current[0];
+          const target = drawnObjectsRef.current.find((o) => o.id === selId);
+          if (!target) {
+            showNotice('info', 'Select a 3D object first to set origin & ground.');
+            return;
+          }
+          if (target.children && target.children.length > 0) {
+            const pseudo = target.children.map((c) => ({
+              name: c.name || 'Part',
+              shape: (['box', 'sphere', 'cylinder', 'cone', 'torus', 'capsule', 'pyramid'].includes(c.shape)
+                ? c.shape
+                : 'box') as 'box' | 'sphere' | 'cylinder' | 'cone' | 'torus' | 'capsule' | 'pyramid',
+              colorHex: c.color,
+              material: c.finish,
+              position: c.position,
+              rotation: c.rotation,
+              scale: c.scale,
+            }));
+            const grounded = groundAndCenterAssembly(pseudo);
+            setDrawnObjects((prev) =>
+              prev.map((o) =>
+                o.id === target.id
+                  ? {
+                      ...o,
+                      position: [o.position[0], 0, o.position[2]],
+                      children: o.children?.map((c, idx) => ({
+                        ...c,
+                        position: grounded[idx]?.position ?? c.position,
+                      })),
+                    }
+                  : o
+              )
+            );
+          } else {
+            handleUpdateDrawnObject(target.id, { position: [0, 0.5, 0] });
+          }
+          showNotice('info', 'Centered origin & grounded object cleanly on y = 0.');
+        }}
+        onApplyScaleReset={() => {
+          const selId = selectedDrawnIdsRef.current[0];
+          if (selId) handleUpdateDrawnObject(selId, { uniformScale: 1 });
+          showNotice('info', 'Applied transform scale reset (1, 1, 1).');
+        }}
+        onSplitParts={() => {
+          const selId = selectedDrawnIdsRef.current[0];
+          if (selId) handleSplitMergedObject(selId);
+        }}
+        onJoinSelected={() => {
+          if (selectedDrawnIdsRef.current.length >= 2) {
+            handleSemanticSmartMerge('auto_smart', 'join selected parts cleanly');
+          } else {
+            showNotice('info', 'Select 2 objects to join together.');
+          }
+        }}
+        onToggleWireframe={() => {
+          const sel = drawnObjectsRef.current.find((o) => selectedDrawnIdsRef.current.includes(o.id));
+          if (sel) handleUpdateDrawnObject(sel.id, { wireframe: !sel.wireframe });
+        }}
+        onToggleShowSkeleton={() => {
+          const selId = selectedDrawnIdsRef.current[0];
+          if (selId) handleToggleShowSkeleton(selId);
+        }}
+        onAdjustRoughnessMetallic={(finish) => {
+          const selId = selectedDrawnIdsRef.current[0];
+          if (selId) handleUpdateDrawnObject(selId, { finish });
+          showNotice('info', `Applied ${finish} PBR shader material.`);
+        }}
+        onSetThreePointLighting={() => {
+          setStudioBackground((prev) => ({
+            ...prev,
+            preset: 'city_showroom',
+            label: '3-Point Studio',
+            skyTop: '#181e2c',
+            skyBottom: '#0b0e16',
+            sceneKind: 'lab',
+          }));
+          showNotice('info', 'Applied 3-Point Studio Lighting & neutral backdrop.');
+        }}
+        onExportGlb={() => void handleExportDrawnGlb()}
+        onExportJson={handleExportLocalJson}
+        onExportPng={() => {
+          const canvas = canvasMountRef.current?.querySelector('canvas');
+          if (!canvas) {
+            showNotice('error', '3D viewport canvas unavailable for PNG render.');
+            return;
+          }
+          const a = document.createElement('a');
+          a.href = canvas.toDataURL('image/png');
+          a.download = `design-x-render-${Date.now()}.png`;
+          a.click();
+          showNotice('info', 'Saved studio PNG render snapshot!');
+        }}
+      />
     </main>
   );
 }

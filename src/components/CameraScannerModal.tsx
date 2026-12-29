@@ -23,6 +23,10 @@ import {
   generateCandidateRelativeImageRgba,
   type ScanRelativeImageMode,
 } from '../utils/cameraScannerImageLogic';
+import {
+  acquireCameraStream,
+  releaseCameraStream,
+} from '../services/cameraAccessHub';
 import { useDraggablePopup } from './useDraggablePopup';
 
 interface CameraScannerModalProps {
@@ -201,17 +205,14 @@ export function CameraScannerModal({
     setScanError(null);
 
     const initCam = async () => {
-      if (!navigator.mediaDevices?.getUserMedia) {
-        setCameraError('Camera unavailable — enter an object name or pick a preset below to analyze & generate its relative image.');
-        return;
-      }
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: 'environment', width: { ideal: 640 }, height: { ideal: 480 } },
-          audio: false,
+        const stream = await acquireCameraStream('camera_scanner', {
+          facingMode: 'environment',
+          width: 640,
+          height: 480,
         });
         if (cancelled) {
-          stream.getTracks().forEach((t) => t.stop());
+          releaseCameraStream('camera_scanner');
           return;
         }
         streamRef.current = stream;
@@ -220,8 +221,12 @@ export function CameraScannerModal({
           await videoRef.current.play().catch(() => {});
         }
         setCameraReady(true);
-      } catch {
-        setCameraError('Live webcam blocked or unavailable — use Object Prompt or Quick Presets below.');
+      } catch (err) {
+        const msg =
+          err && typeof err === 'object' && 'message' in err
+            ? String((err as { message: string }).message)
+            : 'Live webcam blocked or unavailable — use Object Prompt or Quick Presets below.';
+        setCameraError(msg);
       }
     };
 
@@ -229,10 +234,8 @@ export function CameraScannerModal({
 
     return () => {
       cancelled = true;
-      if (streamRef.current) {
-        streamRef.current.getTracks().forEach((t) => t.stop());
-        streamRef.current = null;
-      }
+      streamRef.current = null;
+      releaseCameraStream('camera_scanner');
     };
   }, [open]);
 

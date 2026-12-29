@@ -2130,6 +2130,41 @@ export class HoloSceneEngine {
     return this.handDrawManager.getObjectsRoot();
   }
 
+  public getMeshTopologyStats(): {
+    meshes: number;
+    vertices: number;
+    triangles: number;
+    edges: number;
+    faces: number;
+  } {
+    let meshes = 0;
+    let vertices = 0;
+    let triangles = 0;
+    const countRoot = (root: THREE.Object3D) => {
+      if (!root.visible) return;
+      root.traverse((obj) => {
+        if (obj instanceof THREE.Mesh && obj.visible && !obj.userData.isEdgeOverlay) {
+          const geom = obj.geometry;
+          const posAttr = geom?.getAttribute?.('position');
+          if (!posAttr) return;
+          meshes += 1;
+          vertices += posAttr.count;
+          triangles += geom.index ? geom.index.count / 3 : posAttr.count / 3;
+        }
+      });
+    };
+    countRoot(this.modelRoot);
+    countRoot(this.handDrawManager.getObjectsRoot());
+    const tris = Math.round(triangles);
+    return {
+      meshes,
+      vertices: Math.round(vertices),
+      triangles: tris,
+      edges: Math.round(tris * 1.5),
+      faces: tris,
+    };
+  }
+
   public projectNormalizedToDrawPlane(nx: number, ny: number): Vec3Tuple | null {
     return this.normalizedCameraToWorld(nx, ny);
   }

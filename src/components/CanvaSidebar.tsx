@@ -192,6 +192,18 @@ export interface CanvaSidebarProps {
   onRunMegaCodeBuild: (code: string) => void;
   onBuildAiPcb: (built: AiPcbBuildOutput) => void;
   onSyncAllMcpApps: () => void;
+  // Precision 3D & AI Reconstruction Tools inside Elements
+  onSpawnPrecisionCar?: () => void;
+  onSpawnPrecisionLorry?: () => void;
+  onSpawnPrecisionHouse?: () => void;
+  onToggleHouseRoof?: () => void;
+  onAddFanInsideHouse?: () => void;
+  onSpawnTextSquare?: () => void;
+  onSpawnIronManSharp?: () => void;
+  onOpenEdgeContourPipeline?: () => void;
+  onRunAutoConnectSelected?: () => void;
+  onRunAiSelfHeal?: () => void;
+  onOpenBlenderPipeline?: () => void;
 }
 
 export const CanvaSidebar: React.FC<CanvaSidebarProps> = (props) => {
@@ -371,9 +383,128 @@ export const CanvaSidebar: React.FC<CanvaSidebarProps> = (props) => {
               </>
             )}
 
-            {/* ===== ELEMENTS (20 Shapes + 10 Shape Editing Tools) ===== */}
+            {/* ===== ELEMENTS (Precision 3D Tools + 20 Shapes + 10 Shape Editing Tools) ===== */}
             {activeSection === 'elements' && (
               <>
+                {/* Precision 3D, Image→Edge & AI Self-Heal Tools */}
+                <div className="space-y-1.5 pb-2.5 mb-2 border-b border-[#22273a]">
+                  <div className="text-[10.5px] font-semibold uppercase tracking-wider text-emerald-300">
+                    Precision 3D &amp; AI Reconstruction Tools
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {props.onSpawnPrecisionCar && (
+                      <button
+                        type="button"
+                        data-testid="el-tool-car"
+                        onClick={props.onSpawnPrecisionCar}
+                        className="h-8 px-2 rounded-lg bg-[#161b2c] hover:bg-[#1f2740] border border-[#2a3350] hover:border-sky-400/60 text-[10.5px] font-medium text-slate-100 text-left truncate cursor-pointer"
+                      >
+                        Sports Car (Connected)
+                      </button>
+                    )}
+                    {props.onSpawnPrecisionLorry && (
+                      <button
+                        type="button"
+                        data-testid="el-tool-lorry"
+                        onClick={props.onSpawnPrecisionLorry}
+                        className="h-8 px-2 rounded-lg bg-[#161b2c] hover:bg-[#1f2740] border border-[#2a3350] hover:border-amber-400/60 text-[10.5px] font-medium text-slate-100 text-left truncate cursor-pointer"
+                      >
+                        Heavy Lorry (6-Wheel)
+                      </button>
+                    )}
+                    {props.onSpawnPrecisionHouse && (
+                      <button
+                        type="button"
+                        data-testid="el-tool-house"
+                        onClick={props.onSpawnPrecisionHouse}
+                        className="h-8 px-2 rounded-lg bg-[#161b2c] hover:bg-[#1f2740] border border-[#2a3350] hover:border-emerald-400/60 text-[10.5px] font-medium text-slate-100 text-left truncate cursor-pointer"
+                      >
+                        House + Interior Fan
+                      </button>
+                    )}
+                    {props.onToggleHouseRoof && (
+                      <button
+                        type="button"
+                        data-testid="el-tool-split-roof"
+                        onClick={props.onToggleHouseRoof}
+                        className="h-8 px-2 rounded-lg bg-[#161b2c] hover:bg-[#1f2740] border border-[#2a3350] hover:border-violet-400/60 text-[10.5px] font-medium text-violet-200 text-left truncate cursor-pointer"
+                      >
+                        Split / Close Roof
+                      </button>
+                    )}
+                    {props.onAddFanInsideHouse && (
+                      <button
+                        type="button"
+                        data-testid="el-tool-house-fan"
+                        onClick={props.onAddFanInsideHouse}
+                        className="h-8 px-2 rounded-lg bg-[#161b2c] hover:bg-[#1f2740] border border-[#2a3350] hover:border-cyan-400/60 text-[10.5px] font-medium text-cyan-200 text-left truncate cursor-pointer"
+                      >
+                        Set Fan Inside House
+                      </button>
+                    )}
+                    {props.onSpawnTextSquare && (
+                      <button
+                        type="button"
+                        data-testid="el-tool-text-square"
+                        onClick={props.onSpawnTextSquare}
+                        className="h-8 px-2 rounded-lg bg-[#161b2c] hover:bg-[#1f2740] border border-[#2a3350] hover:border-sky-400/60 text-[10.5px] font-medium text-sky-200 text-left truncate cursor-pointer"
+                      >
+                        Square + 3D Text
+                      </button>
+                    )}
+                    {props.onSpawnIronManSharp && (
+                      <button
+                        type="button"
+                        data-testid="el-tool-iron-man"
+                        onClick={props.onSpawnIronManSharp}
+                        className="h-8 px-2 rounded-lg bg-[#1d151b] hover:bg-[#2a1b24] border border-red-500/40 text-[10.5px] font-medium text-red-200 text-left truncate cursor-pointer"
+                      >
+                        Mark VI (Sharp Armor)
+                      </button>
+                    )}
+                    {props.onOpenEdgeContourPipeline && (
+                      <button
+                        type="button"
+                        data-testid="el-tool-edge-contour"
+                        onClick={props.onOpenEdgeContourPipeline}
+                        className="h-8 px-2 rounded-lg bg-[#17152b] hover:bg-[#231f42] border border-violet-400/50 text-[10.5px] font-medium text-violet-100 text-left truncate cursor-pointer"
+                      >
+                        Image→Edge 3D + Qwen
+                      </button>
+                    )}
+                    {props.onRunAutoConnectSelected && (
+                      <button
+                        type="button"
+                        data-testid="el-tool-auto-connect"
+                        onClick={props.onRunAutoConnectSelected}
+                        className="h-8 px-2 rounded-lg bg-[#121e26] hover:bg-[#182a35] border border-cyan-500/45 text-[10.5px] font-medium text-cyan-200 text-left truncate cursor-pointer"
+                      >
+                        Auto-Connect Parts
+                      </button>
+                    )}
+                    {props.onRunAiSelfHeal && (
+                      <button
+                        type="button"
+                        data-testid="el-tool-self-heal"
+                        onClick={props.onRunAiSelfHeal}
+                        className="h-8 px-2 rounded-lg bg-[#241c10] hover:bg-[#332715] border border-amber-400/50 text-[10.5px] font-medium text-amber-200 text-left truncate cursor-pointer"
+                      >
+                        AI Self-Heal Rebuild
+                      </button>
+                    )}
+                    {props.onOpenBlenderPipeline && (
+                      <button
+                        type="button"
+                        data-testid="el-tool-blender-pipeline"
+                        onClick={props.onOpenBlenderPipeline}
+                        className="col-span-2 h-8 px-2 rounded-lg bg-[#162030] hover:bg-[#1e2d45] border border-sky-400/55 text-[10.5px] font-semibold text-sky-100 text-center truncate cursor-pointer"
+                      >
+                        AI→Blender 5-Phase Pipeline (S-S-M-P-C)
+                      </button>
+                    )}
+                  </div>
+                </div>
+
                 <div className="space-y-2">
                   <div className="text-[10.5px] font-semibold uppercase tracking-wider text-sky-300">
                     Unified Create — Meshes &amp; Lines ({UNIFIED_CREATE_ITEMS.length})
@@ -1260,17 +1391,9 @@ export const CanvaSidebar: React.FC<CanvaSidebarProps> = (props) => {
             {/* ===== BACKGROUND ===== */}
             {activeSection === 'background' && (
               <div className="space-y-3">
-                <button
-                  type="button"
-                  onClick={props.onToggleLiveCameraBg}
-                  className={`w-full h-9 rounded-lg border text-[12px] font-medium cursor-pointer ${
-                    props.liveCameraBg
-                      ? 'bg-emerald-500/20 border-emerald-400 text-emerald-100'
-                      : 'bg-[#161a29] border-[#252b40] hover:border-[#7c3aed] text-slate-100'
-                  }`}
-                >
-                  {props.liveCameraBg ? 'Live Camera AR: ON' : 'Use Live Camera Background'}
-                </button>
+                <div className="px-2.5 py-2 rounded-lg bg-[#161a29] border border-[#252b40] text-[10.5px] text-slate-300 leading-snug">
+                  For real-time live camera background + hand tracking, use the single <span className="text-emerald-300 font-semibold">Live Camera &amp; Hand</span> button in the top bar.
+                </div>
 
                 <div className="space-y-1.5">
                   <div className="text-[10.5px] font-semibold uppercase tracking-wider text-slate-400">
@@ -1557,8 +1680,6 @@ export const CanvaSidebar: React.FC<CanvaSidebarProps> = (props) => {
                   { label: 'Blender A–Z Complete Studio', desc: 'All 14 categories, 170+ tools, 20 modifiers & AI repos', testId: 'canva-app-blender-btn', onClick: props.onOpenBlenderStudio },
                   { label: 'Stark HoloLab 3D Inspector', desc: 'Parts teardown, BOM, stress & thermal analysis', testId: 'canva-app-classic-lab-btn', onClick: props.onToggleClassicLab },
                   { label: 'ECE / Online PCB Library', desc: '3,552+ electronic components & circuits', testId: 'canva-app-ece-btn', onClick: props.onOpenEceLab },
-                  { label: 'Live Camera 3D Scanner', desc: 'Scan real objects into 3D meshes', testId: 'canva-app-scanner-btn', onClick: props.onOpenCameraScanner },
-                  { label: 'Live 3D Object Creator', desc: 'Capture multi-part blueprints from camera', testId: 'canva-app-live3d-btn', onClick: props.onOpenLive3DCreator },
                   { label: 'Semantic Scene Inspector', desc: 'Smart assembly matching & logical merge', testId: 'canva-app-semantic-btn', onClick: props.onOpenSemanticInspector },
                   { label: 'Mobile QR 3D Download', desc: 'View & share models on mobile AR', testId: 'canva-app-qr-btn', onClick: props.onOpenQrDownload },
                   { label: 'AI + MCP Hub', desc: 'Gemini / Claude / ChatGPT bridges', testId: 'canva-app-aimcp-btn', onClick: props.onOpenAiMcpHub },

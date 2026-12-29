@@ -2,25 +2,33 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   Camera,
   ChevronDown,
+  Cloud,
+  CloudOff,
   Code2,
   Download,
   FilePlus2,
+  Globe,
   Grid3X3,
   Layers,
+  Loader2,
   Lock,
+  LogOut,
   Maximize2,
   Move,
   Palette,
   PenTool,
   Play,
   Redo2,
+  RotateCcw,
   Ruler,
+  ScanEye,
   Share2,
   SlidersHorizontal,
   Sparkles,
   Undo2,
   Unlock,
   Upload,
+  Wrench,
 } from 'lucide-react';
 import {
   CANVA_FILE_FORMATS,
@@ -79,6 +87,16 @@ export interface CanvaTopBarProps {
   onToggleDesignLock: () => void;
   penToolActive: boolean;
   onTogglePenTool: () => void;
+  onResetFrame?: () => void;
+  onToggleCoordGrid?: () => void;
+  onOpenYoloTripo?: () => void;
+  onOpenReferenceVerify?: () => void;
+  onOpenBlenderPipeline?: () => void;
+  onToggleLiveCameraHand?: () => void;
+  cloudUserEmail?: string | null;
+  cloudSyncStatus?: 'idle' | 'loading' | 'saving' | 'saved' | 'error';
+  onCloudSignIn?: () => void;
+  onCloudSignOut?: () => void;
 }
 
 export const CanvaTopBar: React.FC<CanvaTopBarProps> = ({
@@ -118,8 +136,18 @@ export const CanvaTopBar: React.FC<CanvaTopBarProps> = ({
   onToggleDesignLock,
   penToolActive,
   onTogglePenTool,
+  onResetFrame,
+  onToggleCoordGrid,
+  onOpenYoloTripo,
+  onOpenReferenceVerify,
+  onOpenBlenderPipeline,
+  onToggleLiveCameraHand,
+  cloudUserEmail,
+  cloudSyncStatus = 'idle',
+  onCloudSignIn,
+  onCloudSignOut,
 }) => {
-  const [openMenu, setOpenMenu] = useState<'file' | 'resize' | 'background' | 'download' | null>(null);
+  const [openMenu, setOpenMenu] = useState<'file' | 'resize' | 'background' | 'ai' | 'tools' | 'download' | null>(null);
   const barRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
@@ -306,39 +334,24 @@ export const CanvaTopBar: React.FC<CanvaTopBarProps> = ({
               data-testid="canva-background-menu"
               className="absolute left-0 top-10 w-[280px] rounded-xl bg-[#131724] border border-[#2a314a] shadow-2xl p-2 space-y-2.5 z-50"
             >
-              {/* Clean & Live Camera */}
+              {/* Clean Background */}
               <div className="space-y-1">
                 <div className="px-1.5 text-[9.5px] font-semibold uppercase tracking-wider text-slate-400">
-                  Clean &amp; Live Camera
+                  Clean Background
                 </div>
-                <div className="grid grid-cols-2 gap-1.5">
-                  <button
-                    type="button"
-                    data-testid="bg-opt-clean_void"
-                    onClick={() => { onSelectBackgroundOption('clean_void'); setOpenMenu(null); }}
-                    className={`h-8 px-2 rounded-lg text-[11px] font-medium flex items-center gap-1.5 border cursor-pointer ${
-                      !liveCameraBg && !coordGridVisible && studioBackground.sceneKind === 'lab'
-                        ? 'bg-[#7c3aed]/20 border-[#7c3aed]/60 text-white'
-                        : 'bg-[#171c2d] border-[#252b40] text-slate-200 hover:border-sky-400/50'
-                    }`}
-                  >
-                    <span className="w-3 h-3 rounded-sm bg-[#060c1a] border border-white/25 shrink-0" />
-                    <span className="truncate">Clean Void</span>
-                  </button>
-                  <button
-                    type="button"
-                    data-testid="bg-opt-live_camera"
-                    onClick={() => { onSelectBackgroundOption('live_camera'); setOpenMenu(null); }}
-                    className={`h-8 px-2 rounded-lg text-[11px] font-medium flex items-center gap-1.5 border cursor-pointer ${
-                      liveCameraBg
-                        ? 'bg-emerald-500/20 border-emerald-400/60 text-emerald-100'
-                        : 'bg-[#171c2d] border-[#252b40] text-slate-200 hover:border-emerald-400/50'
-                    }`}
-                  >
-                    <Camera className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                    <span className="truncate">Live Camera</span>
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  data-testid="bg-opt-clean_void"
+                  onClick={() => { onSelectBackgroundOption('clean_void'); setOpenMenu(null); }}
+                  className={`w-full h-8 px-2 rounded-lg text-[11px] font-medium flex items-center gap-1.5 border cursor-pointer ${
+                    !liveCameraBg && !coordGridVisible && studioBackground.sceneKind === 'lab'
+                      ? 'bg-[#7c3aed]/20 border-[#7c3aed]/60 text-white'
+                      : 'bg-[#171c2d] border-[#252b40] text-slate-200 hover:border-sky-400/50'
+                  }`}
+                >
+                  <span className="w-3 h-3 rounded-sm bg-[#060c1a] border border-white/25 shrink-0" />
+                  <span className="truncate">Clean Void</span>
+                </button>
               </div>
 
               {/* Grid Backgrounds */}
@@ -514,8 +527,31 @@ export const CanvaTopBar: React.FC<CanvaTopBarProps> = ({
         />
       </div>
 
-      {/* Right Cluster: Lock · Pen · Position · Layers · Scripting · 3D Lab · AI Hub · Present · Share · Download */}
+      {/* Right Cluster: Unified Live Camera & Hand · Lock · Essential Actions + Menus + Cloud Sync */}
       <div className="flex items-center gap-1 shrink-0">
+        {onToggleLiveCameraHand && (
+          <button
+            type="button"
+            data-testid="canva-live-cam-hand-btn"
+            aria-pressed={liveCameraBg}
+            onClick={onToggleLiveCameraHand}
+            title={
+              liveCameraBg
+                ? 'Live Camera & Hand Tracking ON — touch, move, scale & resize with your hand (click to close)'
+                : 'Turn ON Live Camera Background & Hand Tracking (touch, move, scale & resize 3D objects)'
+            }
+            className={`h-8 px-2.5 rounded-lg text-[11.5px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 border transition-colors cursor-pointer ${
+              liveCameraBg
+                ? 'bg-emerald-500/25 border-emerald-400 text-emerald-100 shadow-[0_0_16px_rgba(16,185,129,0.35)]'
+                : 'bg-[#161b2c] border-emerald-400/45 text-emerald-200 hover:bg-emerald-500/15 hover:border-emerald-300'
+            }`}
+          >
+            <Camera className={`w-3.5 h-3.5 shrink-0 ${liveCameraBg ? 'text-emerald-300' : 'text-emerald-400'}`} />
+            <span className="hidden sm:inline">
+              {liveCameraBg ? 'Live Cam ON' : 'Live Camera & Hand'}
+            </span>
+          </button>
+        )}
         <button
           type="button"
           data-testid="canva-lock-toggle-btn"
@@ -529,85 +565,262 @@ export const CanvaTopBar: React.FC<CanvaTopBarProps> = ({
           }`}
         >
           {designLocked ? <Lock className="w-3.5 h-3.5 shrink-0" /> : <Unlock className="w-3.5 h-3.5 shrink-0" />}
-          <span>{designLocked ? 'Locked' : 'Unlock'}</span>
+          <span className="hidden sm:inline">{designLocked ? 'Locked' : 'Unlock'}</span>
         </button>
+
         <button
           type="button"
-          data-testid="canva-pen-tool-btn"
-          aria-pressed={penToolActive}
-          onClick={onTogglePenTool}
-          title="Pen Tool — draw directly on top of 3D components & Live Camera"
-          className={`h-8 px-2.5 rounded-lg text-[11.5px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 border transition-colors cursor-pointer ${
-            penToolActive
-              ? 'bg-cyan-500/25 border-cyan-400/70 text-cyan-100'
-              : 'text-slate-200 border-transparent hover:bg-white/[0.08]'
-          }`}
-        >
-          <PenTool className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
-          <span className="hidden lg:inline">Pen</span>
-        </button>
-        <button
-          type="button"
-          data-testid="canva-position-btn"
-          onClick={onOpenPositionPanel}
-          className={topBtnClass(false, 'hidden 2xl:inline-flex')}
-          title="Open Position & Layer Arrangement"
-        >
-          <Move className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-          <span>Position</span>
-        </button>
-        <button
-          type="button"
-          data-testid="canva-layers-btn"
-          onClick={onOpenLayersPanel}
-          className={topBtnClass(false, 'hidden lg:inline-flex')}
-          title="Open Layers & Pages"
-        >
-          <Layers className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-          <span>Layers</span>
-        </button>
-        <button
-          type="button"
-          data-testid="canva-scripting-btn"
-          aria-pressed={scriptingOpen}
-          onClick={onOpenScripting}
-          className={topBtnClass(scriptingOpen)}
-          title="Open Blender Python Scripting & Layer Analyzer"
-        >
-          <Code2 className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
-          <span className="hidden md:inline">Scripting</span>
-        </button>
-        <button
-          type="button"
-          data-testid="canva-classic-lab-toggle"
-          aria-pressed={classicLabOpen}
-          onClick={onToggleClassicLab}
-          className={topBtnClass(classicLabOpen)}
-          title="Toggle Stark HoloLab 3D Engineering Inspector"
-        >
-          <SlidersHorizontal className="w-3.5 h-3.5 text-sky-400 shrink-0" />
-          <span className="hidden xl:inline">3D Lab</span>
-        </button>
-        <button
-          type="button"
-          data-testid="canva-ai-hub-btn"
-          onClick={onOpenAiHub}
-          className={`hidden sm:inline-flex ${topBtnClass(false)}`}
-          title="Open AI & MCP Hub"
-        >
-          <Sparkles className="w-3.5 h-3.5 text-[#a78bfa] shrink-0" />
-          <span className="hidden xl:inline">AI Hub</span>
-        </button>
-        <button
-          type="button"
-          data-testid="canva-present-btn"
-          onClick={onTogglePresent}
+          data-testid="canva-new-tab-btn"
+          onClick={onNewBlankPage}
           className={topBtnClass(false)}
-          title="Present Fullscreen"
+          title="Open New Blank Project Tab"
         >
-          <Play className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-          <span className="hidden md:inline">Present</span>
+          <FilePlus2 className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
+          <span className="hidden xl:inline">New Tab</span>
         </button>
+
+        {onResetFrame && (
+          <button
+            type="button"
+            data-testid="canva-reset-frame-btn"
+            onClick={onResetFrame}
+            className={topBtnClass(false)}
+            title="Reset Frame & Straighten Camera View"
+          >
+            <RotateCcw className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+            <span className="hidden lg:inline">Reset Frame</span>
+          </button>
+        )}
+
+        {/* AI Create Dropdown */}
+        <div className="relative">
+          <button
+            type="button"
+            data-testid="canva-ai-menu-btn"
+            aria-expanded={openMenu === 'ai'}
+            onClick={() => setOpenMenu(openMenu === 'ai' ? null : 'ai')}
+            className={topBtnClass(openMenu === 'ai')}
+            title="AI Create — YOLO + Tripo 3D, Google Ref Search, AI Hub"
+          >
+            <Sparkles className="w-3.5 h-3.5 text-[#a78bfa] shrink-0" />
+            <span>AI Create</span>
+            <ChevronDown className="w-3 h-3 text-slate-400 shrink-0" />
+          </button>
+          {openMenu === 'ai' && (
+            <div
+              role="menu"
+              data-testid="canva-ai-menu"
+              className="absolute right-0 top-10 w-60 rounded-xl bg-[#131724] border border-[#2a314a] shadow-2xl p-1.5 space-y-0.5 z-50"
+            >
+              <div className="px-2.5 py-1 text-[10px] font-semibold text-slate-400 uppercase tracking-wider">
+                3D AI Pipelines
+              </div>
+              {onOpenYoloTripo && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-testid="canva-yolo-tripo-btn"
+                  onClick={() => { onOpenYoloTripo(); setOpenMenu(null); }}
+                  className="w-full h-8 px-2.5 rounded-lg text-[12px] text-slate-100 hover:bg-white/[0.07] flex items-center gap-2 cursor-pointer"
+                >
+                  <ScanEye className="w-3.5 h-3.5 text-violet-300 shrink-0" />
+                  <span>YOLO + Tripo 3D</span>
+                </button>
+              )}
+              {onOpenReferenceVerify && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-testid="canva-ref-search-btn"
+                  onClick={() => { onOpenReferenceVerify(); setOpenMenu(null); }}
+                  className="w-full h-8 px-2.5 rounded-lg text-[12px] text-slate-100 hover:bg-white/[0.07] flex items-center gap-2 cursor-pointer"
+                >
+                  <Globe className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+                  <span>Google Ref Search</span>
+                </button>
+              )}
+              {onOpenBlenderPipeline && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-testid="canva-blender-pipeline-btn"
+                  onClick={() => { onOpenBlenderPipeline(); setOpenMenu(null); }}
+                  className="w-full h-8 px-2.5 rounded-lg text-[12px] text-emerald-200 hover:bg-white/[0.07] flex items-center gap-2 cursor-pointer"
+                >
+                  <Layers className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
+                  <span>AI→Blender 5-Phase</span>
+                </button>
+              )}
+              <div className="my-1 border-t border-[#22273a]" />
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="canva-ai-hub-btn"
+                onClick={() => { onOpenAiHub(); setOpenMenu(null); }}
+                className="w-full h-8 px-2.5 rounded-lg text-[12px] text-slate-200 hover:bg-white/[0.07] flex items-center gap-2 cursor-pointer"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-[#a78bfa] shrink-0" />
+                <span>AI &amp; MCP Hub</span>
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* Tools Dropdown */}
+        <div className="relative">
+          <button
+            type="button"
+            data-testid="canva-tools-menu-btn"
+            aria-expanded={openMenu === 'tools'}
+            onClick={() => setOpenMenu(openMenu === 'tools' ? null : 'tools')}
+            className={topBtnClass(openMenu === 'tools' || penToolActive || scriptingOpen || classicLabOpen || coordGridVisible)}
+            title="Tools — Grid, Pen, Position, Layers, Scripting, 3D Lab, Present"
+          >
+            <Wrench className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
+            <span>Tools</span>
+            <ChevronDown className="w-3 h-3 text-slate-400 shrink-0" />
+          </button>
+          {openMenu === 'tools' && (
+            <div
+              role="menu"
+              data-testid="canva-tools-menu"
+              className="absolute right-0 top-10 w-60 rounded-xl bg-[#131724] border border-[#2a314a] shadow-2xl p-1.5 space-y-0.5 z-50"
+            >
+              <div className="px-2.5 py-1 text-[10px] font-semibold text-slate-400 uppercase tracking-wider">
+                Workspace Tools
+              </div>
+              {onToggleCoordGrid && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  data-testid="canva-grid-toggle-btn"
+                  aria-pressed={coordGridVisible}
+                  onClick={() => { onToggleCoordGrid(); setOpenMenu(null); }}
+                  className="w-full h-8 px-2.5 rounded-lg text-[12px] text-slate-100 hover:bg-white/[0.07] flex items-center justify-between gap-2 cursor-pointer"
+                >
+                  <span className="flex items-center gap-2">
+                    <Grid3X3 className={`w-3.5 h-3.5 ${coordGridVisible ? 'text-sky-300' : 'text-slate-400'}`} />
+                    <span>Background Grid</span>
+                  </span>
+                  <span className={`text-[10px] font-semibold ${coordGridVisible ? 'text-sky-300' : 'text-slate-500'}`}>
+                    {coordGridVisible ? 'ON' : 'OFF'}
+                  </span>
+                </button>
+              )}
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="canva-pen-tool-btn"
+                aria-pressed={penToolActive}
+                onClick={() => { onTogglePenTool(); setOpenMenu(null); }}
+                className="w-full h-8 px-2.5 rounded-lg text-[12px] text-slate-100 hover:bg-white/[0.07] flex items-center justify-between gap-2 cursor-pointer"
+              >
+                <span className="flex items-center gap-2">
+                  <PenTool className="w-3.5 h-3.5 text-cyan-300" />
+                  <span>3D Pen Tool</span>
+                </span>
+                <span className={`text-[10px] font-semibold ${penToolActive ? 'text-cyan-300' : 'text-slate-500'}`}>
+                  {penToolActive ? 'ON' : 'OFF'}
+                </span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="canva-position-btn"
+                onClick={() => { onOpenPositionPanel(); setOpenMenu(null); }}
+                className="w-full h-8 px-2.5 rounded-lg text-[12px] text-slate-200 hover:bg-white/[0.07] flex items-center gap-2 cursor-pointer"
+              >
+                <Move className="w-3.5 h-3.5 text-slate-400" />
+                <span>Position &amp; Align</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="canva-layers-btn"
+                onClick={() => { onOpenLayersPanel(); setOpenMenu(null); }}
+                className="w-full h-8 px-2.5 rounded-lg text-[12px] text-slate-200 hover:bg-white/[0.07] flex items-center gap-2 cursor-pointer"
+              >
+                <Layers className="w-3.5 h-3.5 text-slate-400" />
+                <span>Layers &amp; Pages</span>
+              </button>
+              <div className="my-1 border-t border-[#22273a]" />
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="canva-scripting-btn"
+                aria-pressed={scriptingOpen}
+                onClick={() => { onOpenScripting(); setOpenMenu(null); }}
+                className="w-full h-8 px-2.5 rounded-lg text-[12px] text-slate-200 hover:bg-white/[0.07] flex items-center gap-2 cursor-pointer"
+              >
+                <Code2 className="w-3.5 h-3.5 text-cyan-400" />
+                <span>Python Scripting</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="canva-classic-lab-toggle"
+                aria-pressed={classicLabOpen}
+                onClick={() => { onToggleClassicLab(); setOpenMenu(null); }}
+                className="w-full h-8 px-2.5 rounded-lg text-[12px] text-slate-200 hover:bg-white/[0.07] flex items-center gap-2 cursor-pointer"
+              >
+                <SlidersHorizontal className="w-3.5 h-3.5 text-sky-400" />
+                <span>3D Engineering Lab</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                data-testid="canva-present-btn"
+                onClick={() => { onTogglePresent(); setOpenMenu(null); }}
+                className="w-full h-8 px-2.5 rounded-lg text-[12px] text-emerald-200 hover:bg-white/[0.07] flex items-center gap-2 cursor-pointer"
+              >
+                <Play className="w-3.5 h-3.5 text-emerald-400" />
+                <span>Present Fullscreen</span>
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* Cloud Sign-In / Sync Button */}
+        {onCloudSignIn && !cloudUserEmail && (
+          <button
+            type="button"
+            data-testid="canva-cloud-signin-btn"
+            onClick={onCloudSignIn}
+            title="Sign in with Google to save all project tabs to the cloud"
+            className="h-8 px-2.5 rounded-lg border border-sky-400/40 bg-sky-500/15 hover:bg-sky-500/25 text-sky-100 text-[11.5px] font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Cloud className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+            <span className="hidden md:inline">Sign In</span>
+          </button>
+        )}
+        {cloudUserEmail && (
+          <button
+            type="button"
+            data-testid="canva-cloud-user-btn"
+            onClick={onCloudSignOut}
+            title={`Signed in as ${cloudUserEmail} (click to sign out)`}
+            className="h-8 px-2 rounded-lg border border-[#2f3652] bg-[#161b2c] hover:bg-[#1f263e] text-slate-100 text-[11px] font-medium inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            {cloudSyncStatus === 'saving' || cloudSyncStatus === 'loading' ? (
+              <Loader2 className="w-3.5 h-3.5 text-sky-300 animate-spin shrink-0" />
+            ) : cloudSyncStatus === 'error' ? (
+              <CloudOff className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+            ) : (
+              <Cloud className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+            )}
+            <span className="hidden lg:inline">
+              {cloudSyncStatus === 'saving'
+                ? 'Saving…'
+                : cloudSyncStatus === 'loading'
+                  ? 'Syncing…'
+                  : cloudSyncStatus === 'error'
+                    ? 'Sync Error'
+                    : 'Synced'}
+            </span>
+            <LogOut className="w-3 h-3 text-slate-400 shrink-0" />
+          </button>
+        )}
+
         <button
           type="button"
           data-testid="canva-share-btn"

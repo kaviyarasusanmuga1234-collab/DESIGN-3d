@@ -143,17 +143,47 @@ function playSubtleReplyChime(): void {
   }
 }
 
+let geminiLiveVoiceActive = false;
+
+export function setGeminiLiveVoiceActive(active: boolean): void {
+  geminiLiveVoiceActive = active;
+  if (active) {
+    cancelAllBrowserSpeech();
+  }
+}
+
+export function isGeminiLiveVoiceActive(): boolean {
+  return geminiLiveVoiceActive;
+}
+
+export function cancelAllBrowserSpeech(): void {
+  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+  try {
+    window.speechSynthesis.cancel();
+  } catch {
+    // ignore speech cancel restrictions
+  }
+}
+
 export function speakVoiceReply(
   rawText: string,
   options?: {
     enabled?: boolean;
     onStart?: () => void;
     onEnd?: () => void;
+    forceBrowserFallback?: boolean;
   }
 ): boolean {
   if (options?.enabled === false) return false;
   const cleaned = sanitizeVoiceReplyForSpeech(rawText);
   if (!cleaned) return false;
+
+  // SINGLE VOICE RULE: When Gemini Live voice is active, NEVER also speak via browser speechSynthesis!
+  // Otherwise both Gemini's male voice ("Charon") and the browser's female voice talk simultaneously.
+  if (geminiLiveVoiceActive && !options?.forceBrowserFallback) {
+    cancelAllBrowserSpeech();
+    return false;
+  }
 
   playSubtleReplyChime();
 

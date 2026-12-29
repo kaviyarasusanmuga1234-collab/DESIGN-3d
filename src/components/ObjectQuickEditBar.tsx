@@ -1,5 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { motion } from 'motion/react';
 import {
+  Bone,
   Box,
   Code2,
   Copy,
@@ -9,6 +11,7 @@ import {
   Play,
   RotateCcw,
   RotateCw,
+  Scissors,
   Sparkles,
   Trash2,
   X,
@@ -17,6 +20,7 @@ import type {
   CornerDeformTuple,
   DrawnObject3D,
   HandDrawFinishType,
+  HandDrawPrimitiveType,
   PartAnimationType,
   StudioBackgroundConfig,
   StudioBackgroundPreset,
@@ -24,6 +28,12 @@ import type {
 } from '../types/hololab';
 import type { BlenderModifierId } from '../utils/blenderCompleteCatalog';
 import { ECE_FIRMWARE_TEMPLATES, blendTwoHexColors } from '../utils/megaStudioCatalogs';
+import {
+  HUMANOID_ACTION_OPTIONS,
+  isDrawnObjectMerged,
+  isDrawnObjectRiggable,
+  type HumanoidActionMode,
+} from '../utils/rigAndPipelineLogic';
 
 export interface ObjectQuickEditTarget {
   kind: 'model' | 'part' | 'drawn';
@@ -80,6 +90,11 @@ export interface ObjectQuickEditBarProps {
   // Positions & Layers (Front / Back / Align)
   onReorderLayer?: (action: 'front' | 'forward' | 'backward' | 'back') => void;
   onAlignPosition?: (align: 'left' | 'center' | 'right' | 'top' | 'middle' | 'bottom') => void;
+  // Manual Split & Skeletal Rig Actions & Morph
+  onSplitMerged?: (id: string) => void;
+  onChangeRigAction?: (id: string, action: HumanoidActionMode) => void;
+  onToggleShowSkeleton?: (id: string) => void;
+  onMorphShape?: (id: string, shape: HandDrawPrimitiveType) => void;
 }
 
 type EditTab = 'transform' | 'style' | 'corners' | 'animate' | 'code' | 'agent';
@@ -183,6 +198,10 @@ export const ObjectQuickEditBar: React.FC<ObjectQuickEditBarProps> = ({
   onSendToScripting,
   onReorderLayer,
   onAlignPosition,
+  onSplitMerged,
+  onChangeRigAction,
+  onToggleShowSkeleton,
+  onMorphShape,
 }) => {
   const [tab, setTab] = useState<EditTab>('transform');
   const [agentPrompt, setAgentPrompt] = useState('');
@@ -241,16 +260,24 @@ export const ObjectQuickEditBar: React.FC<ObjectQuickEditBarProps> = ({
   };
 
   return (
-    <aside
+    <motion.aside
       data-testid="object-quick-edit-bar"
       data-state={entered ? 'open' : 'closing'}
       aria-label={`Edit ${activeTarget.name}`}
-      style={{
-        transform: entered ? 'translate3d(0, 0, 0) scale(1)' : 'translate3d(108%, 0, 0) scale(0.94)',
+      initial={{ x: '112%', opacity: 0, scale: 0.9 }}
+      animate={{
+        x: entered ? 0 : '110%',
         opacity: entered ? 1 : 0,
+        scale: entered ? 1 : 0.92,
       }}
-      className={`fixed top-[60px] right-3 bottom-[48px] z-40 w-[316px] max-w-[calc(100vw-1.5rem)] flex flex-col rounded-xl bg-[#0e111a] border border-[#2c344f] shadow-[0_24px_64px_rgba(0,0,0,0.72)] text-slate-100 overflow-hidden select-none ${
-        entered ? 'quick-edit-spring pointer-events-auto' : 'quick-edit-spring-exit pointer-events-none'
+      transition={{
+        type: 'spring',
+        stiffness: 380,
+        damping: 24,
+        mass: 0.72,
+      }}
+      className={`object-quick-edit-bar fixed top-[88px] right-3 bottom-[48px] z-40 w-[316px] max-w-[calc(100vw-1.5rem)] flex flex-col rounded-xl bg-[#0e111a] border border-[#2c344f] shadow-[0_24px_64px_rgba(0,0,0,0.72)] text-slate-100 overflow-hidden select-none ${
+        entered ? 'pointer-events-auto' : 'pointer-events-none'
       } ${switchPulse ? 'quick-edit-switch-pop' : ''}`}
     >
       {/* Header */}
@@ -353,6 +380,40 @@ export const ObjectQuickEditBar: React.FC<ObjectQuickEditBarProps> = ({
                 </button>
               </div>
             </div>
+
+            {/* Corner Radius Control Slider (real-time 3D rounding) */}
+            <div className="space-y-1.5 pt-2 border-t border-[#22273a]">
+              <div className="flex items-center justify-between text-[11px] font-medium text-slate-300">
+                <span>Corner Radius</span>
+                <span className="font-mono-tabular text-emerald-300">{Math.round(avgRoundness * 100)}%</span>
+              </div>
+              <input
+                type="range"
+                data-testid="edit-bar-corner-radius-slider"
+                aria-label="Corner Radius"
+                min={0}
+                max={1}
+                step={0.02}
+                value={avgRoundness}
+                onChange={(e) => onChangeGlobalRoundness(parseFloat(e.target.value))}
+                className="w-full accent-emerald-400 cursor-pointer"
+              />
+            </div>
+
+            {/* Split Merged Object Button (visible only for merged objects) */}
+            {drawnObj && isDrawnObjectMerged(drawnObj) && onSplitMerged && (
+              <div className="pt-2 border-t border-[#22273a]">
+                <button
+                  type="button"
+                  data-testid="edit-bar-split-merged-btn"
+                  onClick={() => onSplitMerged(drawnObj.id)}
+                  className="w-full h-9 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/60 text-amber-200 text-[11.5px] font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <Scissors className="w-3.5 h-3.5" />
+                  Split Merged Parts
+                </button>
+              </div>
+            )}
 
             {/* 3D Rotation X / Y / Z */}
             <div className="space-y-2 pt-2 border-t border-[#22273a]">
@@ -843,6 +904,81 @@ export const ObjectQuickEditBar: React.FC<ObjectQuickEditBarProps> = ({
                 </button>
               ))}
             </div>
+
+            {/* Skeletal Rig Action Animations (Idle / Run / Jump / Fly / Wave) */}
+            {drawnObj && isDrawnObjectRiggable(drawnObj) && onChangeRigAction && (
+              <div data-testid="edit-bar-skeleton-panel" className="space-y-2 pt-3 border-t border-[#22273a]">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-semibold text-sky-300 inline-flex items-center gap-1">
+                    <Bone className="w-3.5 h-3.5" />
+                    Skeletal Rig Actions
+                  </span>
+                  {onToggleShowSkeleton && (
+                    <button
+                      type="button"
+                      data-testid="edit-bar-toggle-bones-btn"
+                      onClick={() => onToggleShowSkeleton(drawnObj.id)}
+                      className={`h-6 px-2 rounded text-[10px] font-medium border cursor-pointer ${
+                        drawnObj.showSkeleton
+                          ? 'bg-sky-500/25 border-sky-400 text-sky-100'
+                          : 'bg-[#141826] border-[#252b40] text-slate-300'
+                      }`}
+                    >
+                      {drawnObj.showSkeleton ? 'Bones ON' : 'Show Bones'}
+                    </button>
+                  )}
+                </div>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {HUMANOID_ACTION_OPTIONS.map((act) => (
+                    <button
+                      key={act.id}
+                      type="button"
+                      data-testid={`edit-bar-rig-${act.id}`}
+                      onClick={() => onChangeRigAction(drawnObj.id, act.id)}
+                      className={`h-8 rounded-lg border text-[10.5px] font-semibold cursor-pointer ${
+                        (drawnObj.rigAction ?? 'idle') === act.id
+                          ? 'bg-[#7c3aed] border-[#a78bfa] text-white'
+                          : 'bg-[#161a29] border-[#252b40] text-slate-200 hover:border-sky-400/60'
+                      }`}
+                    >
+                      {act.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Morph / Blend Shape Switcher */}
+            {drawnObj && onMorphShape && (
+              <div className="space-y-1.5 pt-3 border-t border-[#22273a]">
+                <div className="text-[11px] font-medium text-slate-300">Morph / Change Shape</div>
+                <div className="grid grid-cols-3 gap-1">
+                  {(
+                    [
+                      { id: 'box', label: 'Cube' },
+                      { id: 'sphere', label: 'Sphere' },
+                      { id: 'cylinder', label: 'Cylinder' },
+                      { id: 'torus', label: 'Torus' },
+                      { id: 'cone', label: 'Cone' },
+                      { id: 'capsule', label: 'Capsule' },
+                    ] as Array<{ id: HandDrawPrimitiveType; label: string }>
+                  ).map((sh) => (
+                    <button
+                      key={sh.id}
+                      type="button"
+                      onClick={() => onMorphShape(drawnObj.id, sh.id)}
+                      className={`h-7 rounded border text-[10px] font-medium cursor-pointer ${
+                        drawnObj.shape === sh.id
+                          ? 'bg-emerald-500/20 border-emerald-400 text-emerald-200'
+                          : 'bg-[#141826] border-[#252b40] text-slate-300 hover:border-emerald-400/50'
+                      }`}
+                    >
+                      {sh.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         )}
 
@@ -977,6 +1113,6 @@ export const ObjectQuickEditBar: React.FC<ObjectQuickEditBarProps> = ({
           </div>
         )}
       </div>
-    </aside>
+    </motion.aside>
   );
 };
